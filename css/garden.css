@@ -1,0 +1,40 @@
+/* garden.css: Garden screen (ChatGPT's view; restyled by Claude in H1 under the UI freeze, Hedgerow tokens only). */
+.garden-bed {
+  display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1fr); gap: var(--space-lg); align-items: center;
+  margin-top: var(--space-md); padding: var(--space-xl); background: var(--color-paper-2); color: var(--color-ink);
+}
+.garden-tally .plan-sentence { margin: 0; color: inherit; font-size: clamp(1.75rem, 3vw, 2.5rem); line-height: 1.1; }
+
+.garden-window { min-width: 0; margin: 0; }
+.garden-pane { max-height: 324px; overflow: auto; border: var(--rule-hair) solid var(--color-rule); }
+.garden-pane:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.garden-plant { display: block; width: 100%; max-width: 360px; height: auto; margin: auto; }
+.garden-window figcaption { margin-top: var(--space-sm); color: var(--color-muted); font-size: var(--text-sm); text-align: center; }
+
+.window-line { stroke: var(--color-rule); fill: none; }
+.plant-stalk { stroke: var(--color-ink-2); stroke-width: 1.35; fill: none; stroke-linecap: round; }
+.plant-leaf { fill: var(--color-ink-2); }
+.plant-vein { stroke: var(--color-paper-2); stroke-width: 0.8; fill: none; }
+.plant-flower ellipse { fill: var(--color-accent); }
+.plant-flower circle { fill: var(--color-paper-2); }
+.plant-pot { fill: var(--color-accent-deep); }
+.plant-pot-rim { stroke: var(--color-accent); stroke-width: 2; stroke-linecap: round; }
+
+.garden-achievements, .garden-memory-list { list-style: none; margin: 0; padding: 0; border-top: 1.5px solid var(--color-accent); }
+.garden-achievement { min-height: 64px; }
+.garden-achievement strong { font-family: var(--font-display); font-size: 1.375rem; font-weight: 400; }
+.garden-achievement > span { flex-shrink: 0; }
+.garden-earned { color: var(--color-accent); }
+.garden-occasion { color: var(--color-ink-2); overflow-wrap: anywhere; }
+.garden-memory { padding-block: var(--space-md); border-bottom: var(--rule-hair) solid var(--color-rule); }
+.garden-memory-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-xs) var(--space-md); }
+.garden-memory-heading h3 { margin: 0; overflow-wrap: break-word; font-family: var(--font-display); font-size: 1.375rem; font-weight: 400; line-height: 1.25; }
+.garden-memory-heading p { margin-top: var(--space-2xs); }
+.garden-memory > .btn { margin-top: var(--space-2xs); }
+
+@media (max-width: 40rem) {
+  .garden-bed { grid-template-columns: minmax(0, 1fr); gap: var(--space-md); padding: var(--space-lg); }
+  .garden-pane { max-height: 232px; }
+  .garden-achievement { align-items: flex-start; }
+  .garden-achievement > span { flex-shrink: 1; text-align: right; }
+}

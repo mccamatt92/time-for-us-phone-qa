@@ -1,0 +1,401 @@
+// plans.js: the Plans list, the plan form and onboarding templates. Owner: Claude.
+// Routes: #/plans · #/plans?view=upcoming · #/plans/new[?template=key or ?repeat=occurrenceId] · #/plans/edit/<id>
+(function (TFU) {
+  'use strict';
+  const { h, store, fmt } = TFU;
+  const D = TFU.dates;
+
+  // Editable starting points from the brief ("The first three minutes"). Plain examples, not recommendations.
+  TFU.planTemplates = {
+    'stop-work': {
+      label: 'Stop work on time', blurb: 'Get a cue to wrap up and leave yourself a note',
+      plan: { cue: 'it’s ten minutes before our evening', action: 'write down tomorrow’s first task and close the laptop', rhythm: 'daily', time: '20:00', wrapUp: 10, planB: 'make two cups of tea and sit together for ten minutes' },
+    },
+    'take-lead': {
+      label: 'Take the lead on plans', blurb: 'Suggest a time and take care of the arrangements',
+      plan: { cue: 'we’re both free on Sunday evening', action: 'take a walk together at the time we agreed', rhythm: 'weekly', weekday: 0, time: '19:00', wrapUp: 0, planB: 'have a cup of tea together instead' },
+    },
+    distance: {
+      label: 'Stay in touch from afar', blurb: 'Make time for a call or a voice note',
+      plan: { cue: 'I plug in my laptop after my shift', action: 'send the voice note we agreed on', rhythm: 'daily', time: '22:00', wrapUp: 10, planB: 'send a one-line message and suggest a time tomorrow' },
+    },
+  };
+
+  function describeRhythm(p) {
+    const time = fmt.time(D.at(D.dateKey(), p.time));
+    switch (p.rhythm) {
+      case 'once': return `${fmt.day(p.date)} at ${time}`;
+      case 'daily': return `Every day at ${time}`;
+      case 'weekly': return `Every ${fmt.weekday(p.weekday)} at ${time}`;
+      case 'monthly': return `Monthly on the ${fmt.ordinal(p.dayOfMonth)} at ${time}`;
+      default: return time;
+    }
+  }
+
+  TFU.arrangementToggle = (item, label, descriptionId = null) => {
+    const id = `arranged-${item.id}`;
+    return h('label', { class: 'setting-toggle', for: id },
+      h('input', {
+        type: 'checkbox', id, checked: item.arranged, 'aria-describedby': descriptionId,
+        onChange(e) {
+          store.setArranged(item.id, e.currentTarget.checked);
+          document.getElementById(id)?.focus({ preventScroll: true });
+        },
+      }),
+      h('span', null, label));
+  };
+
+  const removedUrl = '#/plans?view=removed';
+
+  function planHeader(root, view) {
+    root.append(
+      h('header', { class: 'page-head' },
+        h('div', null, h('h1', null, 'Plans')),
+        h('a', { class: 'btn primary', href: '#/plans/new' }, 'New plan')),
+      h('nav', { class: 'plan-nav', 'aria-label': 'Plan views' },
+        h('a', { href: '#/plans', 'aria-current': view === 'manage' ? 'page' : null }, 'Manage plans'),
+        h('a', { href: '#/plans?view=upcoming', 'aria-current': view === 'upcoming' ? 'page' : null }, 'Upcoming'),
+        h('a', { href: removedUrl, 'aria-current': view === 'removed' ? 'page' : null }, 'Removed')));
+  }
+
+  function moveOccasion(item) {
+    const dialog = h('dialog', {
+      class: 'edit-dialog move-dialog', 'aria-labelledby': 'move-title', onClose() { dialog.remove(); },
+    },
+      h('h2', { id: 'move-title' }, item.plan.rhythm === 'once' ? 'Move this plan' : 'Move this occasion'),
+      h('p', null, item.action),
+      item.plan.rhythm !== 'once' ? h('p', { class: 'small muted' }, 'Other dates stay as planned.') : null,
+      TFU.rescheduleForm(item, () => dialog.close(), (date) => {
+        // Saving rebuilds the agenda. Follow the occasion even when it leaves the visible range.
+        const button = document.getElementById(`move-${item.id}`);
+        if (button) button.focus();
+        else TFU.navigate(`#/plans?view=upcoming&from=${date}`);
+      }, true));
+    document.getElementById('view').append(dialog);
+    dialog.showModal();
+  }
+
+  function agendaEntry(item, shownOnToday) {
+    const heading = `agenda-${item.id}`;
+    const time = D.at(item.date, item.time);
+    const cue = store.cueTime(item);
+    const cueDay = D.dateKey(cue);
+    const reminder = new URLSearchParams({ reminder: item.id, date: item.date });
+    const action = shownOnToday
+      ? h('a', { class: 'btn small', href: `#/today?plan=${encodeURIComponent(item.id)}`, 'aria-label': `Open on Today: ${item.action}` }, 'Open')
+      : h('a', { class: 'btn small', href: `#/plans/edit/${encodeURIComponent(item.plan.id)}`, 'aria-label': `Edit plan: ${item.action}` }, 'Edit plan');
+    return h('li', { class: 'agenda-item' },
+      TFU.clockTime(time),
+      h('div', { class: 'agenda-action' },
+        h('h3', { id: heading }, item.action),
+        item.occ?.when ? h('p', { class: 'small muted agenda-cue' },
+          item.scheduledDate === item.date ? 'Time changed' : `Moved from ${fmt.day(item.scheduledDate)}`) : null,
+        item.plan.wrapUp ? h('p', { class: 'small muted agenda-cue' }, 'Wrap up ',
+          TFU.clockTime(cue, { day: cueDay !== item.date ? fmt.day(cueDay) : null })) : null,
+        item.plan.rhythm === 'weekly' ? TFU.arrangementToggle(item, 'Arranged', heading) : null),
+      h('div', { class: 'agenda-actions' },
+        h('div', { class: 'row' }, action, h('button', {
+          class: 'btn small', type: 'button', id: `move-${item.id}`, 'aria-haspopup': 'dialog',
+          'aria-label': `Move ${item.action} on ${fmt.day(item.date)}`, onClick() { moveOccasion(item); },
+        }, 'Move')),
+        h('a', { href: `#/settings?${reminder}`, class: 'small muted', 'aria-label': `Calendar reminder: ${item.action}` }, 'Calendar reminder')));
+  }
+
+  function agendaDay(day, today) {
+    return /^\d{4}-\d{2}-\d{2}$/.test(day) && day >= today &&
+      day <= '9999-12-18' && D.dateKey(D.parseKey(day)) === day;
+  }
+
+  function renderAgenda(root, query) {
+    const now = new Date();
+    const today = D.dateKey(now);
+    const onToday = new Set(store.itemsCuedOn(today).map((item) => item.id));
+    const requested = query.get('from');
+    const start = agendaDay(requested, today) ? requested : today;
+    const last = D.addDays(start, 13);
+    const next = store.nextItemAfter(last);
+    const href = (day) => '#/plans?view=upcoming' + (day > today ? `&from=${day}` : '');
+    const dates = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
+    const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'short' });
+    const strip = h('div', { class: 'agenda-strip' });
+    root.append(h('nav', { class: 'agenda-range', 'aria-label': 'Agenda dates' },
+      h('strong', null, dates.formatRange(D.parseKey(start), D.parseKey(last))),
+      start > today ? h('a', { href: href(today) }, 'Today') : null,
+      D.addDays(start, -14) > today ? h('a', { href: href(D.addDays(start, -14)) }, 'Previous 14 days') : null,
+      next ? h('a', { href: href(D.addDays(last, 1)) }, 'Next 14 days') : null), strip);
+    root.append(h('p', { class: 'agenda-hint small muted' }, 'Choose an open date to add a plan. Underlined dates show existing plans.'));
+    let hasRows = false;
+    for (let offset = 0; offset < 14; offset++) {
+      const day = D.addDays(start, offset);
+      const date = D.parseKey(day);
+      const items = store.itemsForDate(day).filter((item) =>
+        item.status === 'pending' && D.at(item.date, item.time) >= now);
+      const id = `agenda-day-${day}`;
+      const label = `${dates.format(date)}, ${items.length} ${items.length === 1 ? 'plan' : 'plans'}`;
+      const jump = items.length ? { type: 'button', onClick() {
+        const heading = document.getElementById(id);
+        heading.focus({ preventScroll: true });
+        heading.scrollIntoView({ block: 'start' });
+      } } : { href: `#/plans/new?date=${day}&from=${start}` };
+      strip.append(h(items.length ? 'button' : 'a', {
+        ...jump, 'aria-label': items.length ? label : `Add a plan for ${dates.format(date)}`, 'aria-current': day === today ? 'date' : null,
+      }, h('span', null, weekday.format(date)), h('b', null, date.getDate())));
+      if (!items.length) continue;
+      hasRows = true;
+      root.append(h('section', { class: 'agenda-day', 'aria-labelledby': id },
+        h('h2', { id, tabindex: '-1' }, h('time', { datetime: day }, fmt.day(day))),
+        h('ol', { class: 'agenda-list' }, items.map((item) => agendaEntry(item, onToday.has(item.id))))));
+    }
+
+    if (hasRows) return;
+    root.append(h('section', { class: 'card rest' },
+      h('h2', null, start === today ? 'Nothing planned in the next two weeks' : 'Nothing planned for these dates'),
+      next ? h('p', { class: 'muted' }, 'Next plan: ', h('a', { href: href(next.date) }, next.action),
+        ' on ', TFU.clockTime(D.at(next.date, next.time), { day: dates.format(D.parseKey(next.date)) }))
+        : h('a', { href: '#/plans/new' }, 'Create a plan')));
+  }
+
+  // ---------- list ----------
+  function recoveryActions(plan) {
+    return h('div', { class: 'actions' },
+      h('button', { type: 'button', class: 'btn small', onClick() {
+        store.unarchivePlan(plan.id);
+        document.querySelector('.plan-nav [aria-current]')?.focus();
+        TFU.toast(plan.paused ? 'Restored to Plans, still paused.' : 'Restored to Plans.');
+      } }, 'Restore'),
+      h('a', { class: 'btn quiet small', href: `#/plans/new?copy=${encodeURIComponent(plan.id)}` }, 'Use for a new date'));
+  }
+
+  function renderList(root, removed) {
+    const all = store.plans().filter((p) => Boolean(p.archived) === removed).map(store.planForDisplay);
+
+    if (removed) {
+      root.append(h('p', { class: 'removed-help muted' }, all.length
+        ? 'Restore the original schedule or start a new plan for another day. Your notes stay with the original.'
+        : 'No removed plans. Plans you remove will appear here.'));
+      if (!all.length) return;
+    }
+
+    if (!all.length) {
+      root.append(h('div', { class: 'card rest' },
+        TFU.planSentence('', ''),
+        h('p', { class: 'small muted', style: 'margin-top:8px' }, 'Start with one small thing. ', h('a', { href: '#/today' }, 'See examples'))));
+      return;
+    }
+
+    const weekly = new Set(all.filter((p) => !removed && p.rhythm === 'weekly' && !p.paused).map((p) => p.id));
+    const upcoming = new Map();
+    const today = D.dateKey();
+    for (let offset = 0; offset <= 7 && upcoming.size < weekly.size; offset++) {
+      for (const item of store.itemsForDate(D.addDays(today, offset))) {
+        if (item.status === 'pending' && weekly.has(item.plan.id) && !upcoming.has(item.plan.id)) {
+          upcoming.set(item.plan.id, item);
+        }
+      }
+    }
+
+    root.append(h('div', { class: 'card plan-list' }, all.map((p) => h('article', { class: 'plan-row' },
+      h('div', { class: 'plan-when' },
+        h('div', null, describeRhythm(p).replace(/ at .*$/, '')),
+        TFU.clockTime(D.at(p.rhythm === 'once' ? p.date : today, p.time)),
+        p.paused ? h('div', null, h('span', { class: 'pill' }, 'Paused')) : null),
+      h('div', null,
+        TFU.planSentence(p.cue, p.action, { tag: 'h2' }),
+        // One fact a line (Hallmark 63: no middle-dot meta strings).
+        h('div', { class: 'details' },
+          h('p', null, p.wrapUp ? `Wrap-up cue ${p.wrapUp} min before` : 'No wrap-up cue'),
+          p.planB ? h('p', null, `Plan B: ${p.planB}`) : null,
+          p.rhythm === 'monthly' && p.nextIdea ? h('p', { class: 'plan-idea' }, `Idea for next time: ${p.nextIdea}`) : null),
+        upcoming.has(p.id) ? TFU.arrangementToggle(upcoming.get(p.id), `Arranged for ${fmt.day(upcoming.get(p.id).date)}`) : null,
+        removed ? recoveryActions(p) : h('div', { class: 'actions' },
+          h('a', { class: 'btn quiet small', href: `#/plans/edit/${encodeURIComponent(p.id)}` }, 'Edit'),
+          h('button', { class: 'btn quiet small', type: 'button', onClick() { store.setPaused(p.id, !p.paused); } }, p.paused ? 'Resume' : 'Pause'),
+          h('button', {
+            class: 'btn quiet small', type: 'button', onClick() {
+              // Undo window instead of a confirm dialog. Earned leaves stay either way (archive, not delete).
+              store.archivePlan(p.id);
+              TFU.toast('Plan removed. Your leaves stay.', { action: { label: 'Undo', onClick() { store.unarchivePlan(p.id); } } });
+            },
+          }, 'Remove')))))));
+  }
+
+  // ---------- form ----------
+  function field(label, input, hint) {
+    input.id = input.id || 'f-' + input.name;
+    return h('div', null, h('label', { for: input.id }, label, hint ? h('span', { class: 'hint' }, hint) : null), input); // .hint sits on its own line
+  }
+  function select(name, options, current) {
+    return h('select', { name }, options.map(([v, l]) => h('option', { value: String(v), selected: String(v) === String(current) }, l)));
+  }
+
+  function renderForm(root, plan, isNew, { repeatOf = null, copying = false, from = null, repeatReturn = '#/garden' } = {}) {
+    const p = {
+      cue: '', action: '', rhythm: 'daily', date: D.dateKey(), weekday: new Date().getDay(),
+      dayOfMonth: new Date().getDate(), time: '20:00', wrapUp: 10, planB: '', ...plan,
+    };
+
+    const cue = h('input', { type: 'text', name: 'cue', value: p.cue, required: true, maxlength: 140, autocomplete: 'off', placeholder: 'I plug in my laptop…' });
+    const action = h('input', { type: 'text', name: 'action', value: p.action, required: true, maxlength: 200, autocomplete: 'off', placeholder: 'call at the time we agreed…' });
+    const rhythm = select('rhythm', [['daily', 'Every day'], ['weekly', 'Every week'], ['monthly', 'Every month'], ['once', 'Just once']], p.rhythm);
+    const dateF = field('Day', h('input', { type: 'date', name: 'date', value: p.date }));
+    const weekdayF = field('Day of the week', select('weekday', [1, 2, 3, 4, 5, 6, 0].map((i) => [i, fmt.weekday(i)]), p.weekday));
+    const domF = field('Day of the month', select('dayOfMonth', Array.from({ length: 31 }, (_, i) => [i + 1, fmt.ordinal(i + 1)]), p.dayOfMonth),
+      'short months use their last day');
+    const whenSlot = h('div');
+    function syncRhythm() {
+      whenSlot.replaceChildren({ once: dateF, weekly: weekdayF, monthly: domF }[rhythm.value] || '');
+    }
+    rhythm.addEventListener('input', syncRhythm);
+    rhythm.addEventListener('change', syncRhythm);
+    syncRhythm();
+
+    // Live preview of the signature sentence as the two blanks are typed.
+    const preview = h('div', { class: 'sentence-preview', 'aria-hidden': 'true' });
+    const syncPreview = () => preview.replaceChildren(TFU.planSentence(cue.value.trim(), action.value.trim()));
+    cue.addEventListener('input', syncPreview);
+    action.addEventListener('input', syncPreview);
+    syncPreview();
+
+    const schedule = h('div', { class: 'schedule-preview', role: 'status', 'aria-atomic': 'true' });
+    function showSchedule() {
+      const inputs = form.elements;
+      const time = inputs.time.value;
+      const date = inputs.date?.value;
+      schedule.replaceChildren();
+      if (!time || (rhythm.value === 'once' && !/^\d{4}-\d{2}-\d{2}$/.test(date))) return;
+      const plan = {
+        id: isNew ? null : p.id, startDate: p.startDate, rhythm: rhythm.value, time, date,
+        weekday: Number(inputs.weekday?.value), dayOfMonth: Number(inputs.dayOfMonth?.value),
+        wrapUp: Number(inputs.wrapUp.value),
+      };
+      const now = new Date();
+      const slot = store.previewSlot(plan, now);
+      if (!slot) {
+        schedule.textContent = D.at(date, time) < now ? 'That time has passed.' : 'This occasion was moved or already recorded.';
+        return;
+      }
+      const start = D.at(slot.date, time);
+      const cueAt = store.cueTime(slot);
+      const stamp = (label, instant) => h('div', null, h('span', null, label),
+        TFU.clockTime(instant, { day: fmt.day(D.dateKey(instant)), zone: true }));
+      if (plan.wrapUp) schedule.append(stamp('Wrap up', cueAt));
+      schedule.append(stamp('Plan starts', start));
+      const conflicts = store.itemsForDate(slot.date).filter((item) =>
+        item.plan.id !== plan.id && item.status === 'pending' && item.time === time);
+      const warn = (message) => schedule.append(h('p', null, message));
+      if (p.paused) warn('This plan is paused. Resume it in Plans to use this schedule.');
+      else if (cueAt < now) warn('The wrap-up time has already passed.');
+      if (conflicts.length) warn(`Also at this time: ${conflicts.map((item) => item.action).join(', ')}`);
+    }
+    const error = h('p', { class: 'error', role: 'alert' });
+    const form = h('form', {
+      class: 'plan-editor',
+      novalidate: true,
+      onSubmit(e) {
+        e.preventDefault();
+        const data = Object.fromEntries(new FormData(form).entries());
+        if (!data.cue.trim() || !data.action.trim()) { error.textContent = 'Fill in both halves of the sentence.'; (data.cue.trim() ? action : cue).focus(); return; }
+        if (!/^\d{2}:\d{2}$/.test(data.time || '')) { error.textContent = 'Choose a time for the plan.'; form.elements.time.focus(); return; }
+        if (data.rhythm === 'once' && !/^\d{4}-\d{2}-\d{2}$/.test(data.date || '')) { error.textContent = 'Choose a day for this one-off plan.'; form.elements.date.focus(); return; }
+        if (data.rhythm === 'once' && (isNew || data.date !== p.date || data.time !== p.time || p.rhythm !== 'once')
+            && D.at(data.date, data.time) < new Date()) {
+          error.textContent = 'Choose a future day and time for this plan.';
+          (data.date < D.dateKey() ? form.elements.date : form.elements.time).focus();
+          return;
+        }
+        try {
+          store.savePlan({ ...data, id: isNew ? undefined : p.id, repeatOf }, { editActualSlot: true });
+          TFU.dirty = false;
+          TFU.toast(isNew ? 'Plan saved' : 'Changes saved');
+          TFU.navigate(from ? '#/plans?view=upcoming&from=' + (data.date || from) : isNew ? '#/today' : '#/plans');
+        } catch (err) { error.textContent = err.message; }
+      },
+    },
+      preview,
+      h('div', { class: 'card form-section' },
+        h('h2', null, 'Your plan'),
+        h('div', { class: 'sentence-field' },
+          h('label', { for: 'f-cue' }, 'When'), Object.assign(cue, { id: 'f-cue' }),
+          h('label', { for: 'f-action' }, 'I’ll'), Object.assign(action, { id: 'f-action' })),
+        h('p', { class: 'small muted', style: 'margin-top:12px' }, 'Pick a cue you’ll notice in the middle of something else, like “I plug in my laptop” or “dinner is cleared”')),
+      h('div', { class: 'card form-section' },
+        h('h2', null, 'Schedule'),
+        h('div', { class: 'inline-fields' },
+          field('How often', rhythm),
+          field('Time', h('input', { type: 'time', name: 'time', value: p.time, required: true }))),
+        whenSlot,
+        field('Wrap-up cue', select('wrapUp', [[0, 'None'], [5, '5 minutes before'], [10, '10 minutes before'], [15, '15 minutes before'], [30, '30 minutes before']], p.wrapUp),
+          'a heads-up to finish what you’re doing'), schedule),
+      h('div', { class: 'card form-section' },
+        h('h2', null, 'If the evening changes'),
+        field('Plan B', h('input', { type: 'text', name: 'planB', value: p.planB, maxlength: 200, autocomplete: 'off', placeholder: 'a ten-minute call instead…' }),
+          'optional, a smaller version that keeps the point')),
+      error,
+      h('div', { class: 'actions' },
+        h('button', { class: 'btn primary', type: 'submit' }, isNew ? 'Save plan' : 'Save changes'),
+        h('a', { class: 'btn quiet', href: from ? '#/plans?view=upcoming&from=' + from : copying ? removedUrl : repeatOf ? repeatReturn : isNew ? '#/today' : '#/plans' }, 'Cancel')));
+
+    form.addEventListener('input', () => { TFU.dirty = true; });
+    schedule.parentElement.addEventListener('input', showSchedule);
+    rhythm.addEventListener('change', showSchedule);
+    showSchedule();
+
+    root.append(h('header', { class: 'page-head' },
+      h('div', null, h('h1', null, isNew ? 'New plan' : 'Edit plan'),
+        h('p', null, copying ? 'Choose another date. The original stays in Removed.'
+          : repeatOf ? 'Choose a new day and time for this moment' : 'One small, concrete plan works better than a big intention'))), form);
+    cue.focus();
+  }
+
+  TFU.registerView('plans', {
+    live: (route) => !route.args.length, // never re-render a form while the user is typing
+    render(root, route) {
+      const [mode, id] = route.args;
+      if (mode === 'new') {
+        const date = route.query.get('date');
+        const from = route.query.get('from');
+        const today = D.dateKey();
+        if (route.query.get('timeTogether') === '1') {
+          return renderForm(root, { rhythm: 'once', date: D.addDays(today, 1),
+            cue: 'we’re both free', action: 'spend time together' }, true);
+        }
+        if (agendaDay(date, today) && agendaDay(from, today)) {
+          return renderForm(root, { rhythm: 'once', date }, true, { from });
+        }
+        const source = store.getPlan(route.query.get('copy'));
+        if (source?.archived) {
+          const { cue, action, time, wrapUp, planB } = store.planForDisplay(source);
+          return renderForm(root, {
+            cue, action, time, wrapUp, planB, rhythm: 'once', date: D.addDays(D.dateKey(), 1),
+          }, true, { copying: true });
+        }
+        const repeatOf = route.query.get('repeat');
+        const completed = repeatOf && store.completedPlan(repeatOf);
+        if (completed) {
+          const sourceView = route.query.get('source');
+          const repeatReturn = sourceView === 'week' ? `#/review?evening=${encodeURIComponent(repeatOf)}`
+            : sourceView === 'month' ? '#/review/month'
+            : sourceView === 'today' ? '#/today' : '#/garden';
+          return renderForm(root, { ...completed, rhythm: 'once', date: D.addDays(D.dateKey(), 1) }, true, { repeatOf, repeatReturn });
+        }
+        const t = TFU.planTemplates[route.query.get('template')];
+        return renderForm(root, t ? t.plan : {}, true);
+      }
+      if (mode === 'edit') {
+        let planId;
+        try {
+          planId = decodeURIComponent(id || '');
+        } catch {
+          // A truncated edit link can contain an incomplete percent escape.
+        }
+        const plan = store.getPlan(planId);
+        if (plan) return renderForm(root, store.planForDisplay(plan), false);
+      }
+      const requested = route.query.get('view');
+      const view = ['upcoming', 'removed'].includes(requested) ? requested : 'manage';
+      planHeader(root, view);
+      if (view === 'upcoming') renderAgenda(root, route.query);
+      else renderList(root, view === 'removed');
+    },
+  });
+})(window.TFU);

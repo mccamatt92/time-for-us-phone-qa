@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Stop work in time and keep one small evening plan for your partner, with a cue to wrap up and a note for tomorrow.">
+  <meta name="theme-color" content="#080706">
+  <title>Time for Us</title>
+  <!-- The horizon mark is inline so it loads with the app shell. -->
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23080706'/%3E%3Crect x='6' y='21' width='20' height='2' fill='%23eeeae2'/%3E%3Crect x='12' y='10' width='8' height='8' fill='%23f38149'/%3E%3C/svg%3E">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/garden.css">
+</head>
+<body>
+  <!-- Skip link: moves focus to the page content without changing the hash route (see app.js). -->
+  <a class="skip-link" href="#view" data-skip>Skip to content</a>
+  <header class="topbar">
+    <a class="brand" href="#/today" translate="no"><span class="brand-mark" aria-hidden="true"></span>Time for Us</a>
+    <nav class="tabs" aria-label="Main">
+      <a href="#/today" data-tab="today">Today</a>
+      <a href="#/plans" data-tab="plans">Plans</a>
+      <a href="#/garden" data-tab="garden">Garden</a>
+      <a href="#/settings" data-tab="settings">Settings</a>
+    </nav>
+  </header>
+
+  <aside id="reminder" class="reminder" aria-label="Plan reminder" hidden>
+    <span role="status"></span>
+    <a href="#/today">Open Today</a>
+    <span class="reminder-again" data-again-controls>
+      <label for="reminder-again-min">Once more in</label>
+      <select id="reminder-again-min" name="again-minutes">
+        <option value="5">5 min</option>
+        <option value="10" selected>10 min</option>
+        <option value="15">15 min</option>
+        <option value="30">30 min</option>
+      </select>
+      <button class="btn small" type="button" data-again>Remind me</button>
+    </span>
+    <button class="btn quiet small" type="button" data-dismiss>Dismiss</button>
+  </aside>
+  <main id="view" class="view" tabindex="-1"></main>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <!-- Classic scripts, no build step: the app opens straight from disk. Order matters. -->
+  <script src="js/dom.js"></script>
+  <script src="js/store.js"></script>
+  <script src="js/app.js"></script>
+  <script src="js/today.js"></script>
+  <script src="js/plans.js"></script>
+  <script src="js/garden.js"></script>
+  <script src="js/reminders.js"></script>
+  <script src="js/settings.js"></script>
+  <script src="js/review.js"></script>
+  <script>TFU.start();</script>
+</body>
+</html>
