@@ -122,7 +122,7 @@ window.TFU = window.TFU || {};
     clean.time = plan.time;
   }
 
-  function savePlan(data, { editActualSlot = false } = {}) {
+  function planFields(data) {
     const rhythm = ['once', 'daily', 'weekly', 'monthly'].includes(data.rhythm) ? data.rhythm : 'daily';
     if (!/^\d{2}:\d{2}$/.test(data.time || '')) throw new Error('A plan needs a time.');
     if (rhythm === 'once' && !/^\d{4}-\d{2}-\d{2}$/.test(data.date || '')) throw new Error('A one-off plan needs a day.');
@@ -138,6 +138,26 @@ window.TFU = window.TFU || {};
       planB: String(data.planB || '').trim(),
     };
     if (!clean.cue || !clean.action) throw new Error('A plan needs both a cue and an action.');
+    return clean;
+  }
+
+  function newPlan(clean) {
+    return { id: uid(), ...clean, paused: false, archived: false, startDate: dateKey(), createdAt: Date.now() };
+  }
+
+  // Write the complete batch before changing the live list or firing reminders.
+  function importPlans(rows) {
+    const added = rows.map(row => newPlan(planFields(row)));
+    const next = { ...state, storageGeneration: state.storageGeneration ?? uid(), plans: state.plans.concat(added) };
+    try { localStorage.setItem(KEY, JSON.stringify(next)); }
+    catch { throw new Error('Could not save these plans. Check browser storage and try again.'); }
+    state = next;
+    emit();
+  }
+
+  function savePlan(data, { editActualSlot = false } = {}) {
+    const clean = planFields(data);
+    const { rhythm } = clean;
     let plan = data.id ? getPlan(data.id) : null;
     if (plan) {
       // The editor submits the displayed slot. A metadata-only save can instead
@@ -146,7 +166,7 @@ window.TFU = window.TFU || {};
       if (plan.rhythm === 'once' && rhythm === 'once' && (editActualSlot || changedSlot)) applyOneOffEdit(plan, clean);
       Object.assign(plan, clean);
     } else {
-      plan = { id: uid(), ...clean, paused: false, archived: false, startDate: dateKey(), createdAt: Date.now() };
+      plan = newPlan(clean);
       if (data.repeatOf && completedPlan(data.repeatOf)) plan.repeatOf = data.repeatOf;
       state.plans.push(plan);
     }
@@ -618,7 +638,7 @@ window.TFU = window.TFU || {};
   TFU.dates = { dateKey, parseKey, addDays, at };
   TFU.store = {
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
-    plans, activePlans, getPlan, planForDisplay, savePlan, setPaused, archivePlan, unarchivePlan, isDue,
+    plans, activePlans, getPlan, planForDisplay, savePlan, importPlans, setPaused, archivePlan, unarchivePlan, isDue,
     itemsForDate, itemsCuedOn, cueTime, nextItemAfter, previewSlot, occurrences,
     complete, setArranged, skip, undo, reschedule, setUsePlanB, setResumeNote, lastResumeNote, clearResumeNote,
     leafCount, completedPlan, setFlowerTitle, setPlanIdea, getSettings, setSetting, exportData, parseBackup, restoreBackup, deleteAllData,

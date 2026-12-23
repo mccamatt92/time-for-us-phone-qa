@@ -564,3 +564,11 @@ input[type="time"], input[type="date"], input[type="number"] { font-family: var(
   .followup .grow { flex-basis: 100%; }
   .followup-actions { justify-content: flex-start; margin-left: calc(-1 * var(--space-sm)); }
 }
+
+.sheet-import { display: grid; gap: var(--space-sm); grid-template-columns: minmax(0, 1fr); }
+.sheet-import > button { justify-self: start; white-space: normal; }
+.sheet-import :empty:is(div, p) { display: none; }
+.sheet-preview { overflow-wrap: anywhere; max-height: 45vh; overflow-y: auto; }
+.sheet-preview > div { border-top: 1px solid var(--color-rule); padding-block: var(--space-sm); }
+.sheet-preview time { color: var(--color-accent); font: var(--text-sm) var(--font-outlier); }
+.sheet-preview p { margin: var(--space-2xs) 0 0; }

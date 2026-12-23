@@ -1,12 +1,12 @@
 // Network-first app shell. Plans and private entries are stored in the browser, outside this cache.
 const SCOPE = self.registration.scope;
 const CACHE_PREFIX = `tfu-shell:${new URL(SCOPE).pathname}:`;
-const CACHE = `${CACHE_PREFIX}v34`;
+const CACHE = `${CACHE_PREFIX}v35`;
 const SHELL = new Set([
   './', './index.html', './manifest.webmanifest',
   './css/app.css', './css/garden.css', './css/tokens.css', './css/base.css',
   './js/dom.js', './js/store.js', './js/app.js', './js/today.js', './js/plans.js',
-  './js/garden.js', './js/reminders.js', './js/settings.js', './js/review.js',
+  './js/garden.js', './js/reminders.js', './js/sheets.js', './js/settings.js', './js/review.js',
   './assets/icon-192.png', './assets/icon-512.png', './assets/icon-maskable-512.png',
   './assets/apple-touch-icon.png', './assets/dusk-desk.jpg', './assets/mark.png',
   './assets/fonts/geist-sans.woff2', './assets/fonts/geist-mono.woff2',

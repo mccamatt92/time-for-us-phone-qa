@@ -213,6 +213,7 @@
         h('h3', null, 'Back up or move your data'),
         h('p', { class: 'muted' }, 'A backup includes your private notes. Keep the file somewhere only you can open it.'),
         h('button', { class: 'btn', type: 'button', onClick: exportData }, 'Export my data'),
+        TFU.sheetControls(download),
         backupControls()),
       h('div', { class: 'settings-option' },
         h('h3', null, 'Clear this browser'),
