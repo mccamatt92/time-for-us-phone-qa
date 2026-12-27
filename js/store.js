@@ -1,13 +1,14 @@
 // store.js: the shared data contract. Owner: Claude. Ask in COLLAB.md before changing behaviour.
 //
 // DATA MODEL (localStorage key "tfu.v1")
-//   plan:       { id, cue, action, rhythm: 'once'|'daily'|'weekly'|'monthly',
+//   plan:       { id, cue, action, rhythm: 'once'|'daily'|'days'|'weekly'|'monthly',
+//                 days (days, e.g. [1,2,3,4,5], 0=Sun),
 //                 date (once, 'YYYY-MM-DD'), weekday (weekly, 0=Sun), dayOfMonth (monthly, 1-31),
 //                 time 'HH:MM', wrapUp (minutes before, 0 = none), planB (string|''),
 //                 paused, archived, startDate, createdAt, repeatOf? (completed occurrence id),
 //                 nextIdea? (monthly: one private idea for next time) }
 //   occurrence: { id: '<planId>@<scheduled date>', planId, date (scheduled), status: 'pending'|'done'|'skipped',
-//                 when?: { date, time }  (set when rescheduled), usedPlanB, resumeNote, doneAt, rescheduled (count),
+//                 when?: { date, time }  (set when rescheduled), usedPlanB, resumeNote, resumeNoteOn (the day it was written), doneAt, rescheduled (count),
 //                 completedPlan? (cue, action, time, wrapUp, planB), flowerTitle?, arrangedAt? }
 //   Occurrences are created lazily, the first time the user acts on one.
 //
@@ -78,9 +79,18 @@ window.TFU = window.TFU || {};
   function emit(change) { listeners.forEach((fn) => { try { fn(state, change); } catch (e) { console.error(e); } }); }
   function save(notify = true) {
     state.storageGeneration ??= uid();
+    let saved = true;
     try { localStorage.setItem(KEY, JSON.stringify(state)); }
-    catch (e) { console.error('[TFU] Save failed', e); }
+    catch (e) { saved = false; console.error('[TFU] Save failed', e); }
+    TFU.showSaved?.(saved);
     if (notify) emit();
+  }
+  // These two settings used to have keys of their own, which a backup left out.
+  for (const [old, setting] of [['tfu.alert.full', 'fullAlert'], ['tfu.float.auto', 'autoCountdown']]) {
+    if (localStorage.getItem(old) !== '1') continue;
+    state.settings[setting] ??= true;
+    save(false);
+    localStorage.removeItem(old);
   }
   window.addEventListener('storage', (e) => {
     if (e.key === KEY || e.key === null) {
@@ -107,6 +117,7 @@ window.TFU = window.TFU || {};
     return when ? { ...plan, date: when.date, time: when.time } : plan;
   }
 
+  const alreadyRecorded = 'This occasion is already recorded. Create a new plan to do it again.';
   function applyOneOffEdit(plan, clean) {
     const id = occId(plan.id, plan.date);
     const occurrence = state.occurrences[id];
@@ -114,7 +125,7 @@ window.TFU = window.TFU || {};
     const current = planForDisplay(plan);
     if (current.date !== clean.date || current.time !== clean.time) {
       if (occurrence && occurrence.status !== 'pending') {
-        throw new Error('This occasion is already recorded. Create a new plan to do it again.');
+        throw new Error(alreadyRecorded);
       }
       moveOccurrence(ensureOcc(id), plan, clean.date, clean.time);
     }
@@ -123,7 +134,7 @@ window.TFU = window.TFU || {};
   }
 
   function planFields(data) {
-    const rhythm = ['once', 'daily', 'weekly', 'monthly'].includes(data.rhythm) ? data.rhythm : 'daily';
+    const rhythm = ['once', 'daily', 'days', 'weekly', 'monthly'].includes(data.rhythm) ? data.rhythm : 'daily';
     if (!/^\d{2}:\d{2}$/.test(data.time || '')) throw new Error('A plan needs a time.');
     if (rhythm === 'once' && !/^\d{4}-\d{2}-\d{2}$/.test(data.date || '')) throw new Error('A one-off plan needs a day.');
     const clean = {
@@ -137,12 +148,26 @@ window.TFU = window.TFU || {};
       wrapUp: Math.max(0, +data.wrapUp || 0),
       planB: String(data.planB || '').trim(),
     };
+    if (rhythm === 'days') {
+      clean.days = [0, 1, 2, 3, 4, 5, 6].filter((n) => data.days.includes(n));
+      if (!clean.days.length) throw new Error('Choose at least one day.');
+    }
     if (!clean.cue || !clean.action) throw new Error('A plan needs both a cue and an action.');
     return clean;
   }
 
+  // A repeating plan saved after its time today starts tomorrow, as the form's preview says, not as already missed.
+  const firstDay = (clean) => addDays(dateKey(), clean.rhythm !== 'once' && at(dateKey(), clean.time) < new Date() ? 1 : 0);
+
+  // A dated plan made to repeat starts on its own day, so tonight's isn't lost and an evening it moved from stays free.
+  function startFor(shown, clean) {
+    const today = dateKey();
+    const keeps = shown.rhythm === 'once' && (shown.date > today || (shown.date === today && shown.time === clean.time));
+    return keeps ? shown.date : firstDay(clean);
+  }
+
   function newPlan(clean) {
-    return { id: uid(), ...clean, paused: false, archived: false, startDate: dateKey(), createdAt: Date.now() };
+    return { id: uid(), ...clean, paused: false, archived: false, startDate: firstDay(clean), createdAt: Date.now() };
   }
 
   // Write the complete batch before changing the live list or firing reminders.
@@ -150,9 +175,22 @@ window.TFU = window.TFU || {};
     const added = rows.map(row => newPlan(planFields(row)));
     const next = { ...state, storageGeneration: state.storageGeneration ?? uid(), plans: state.plans.concat(added) };
     try { localStorage.setItem(KEY, JSON.stringify(next)); }
-    catch { throw new Error('Could not save these plans. Check browser storage and try again.'); }
+    catch { throw new Error('Could not save these plans. Storage may be full. Your other plans are unchanged.'); }
     state = next;
     emit();
+  }
+
+  // A moved occasion becomes the regular one for the day it happened.
+  function settle(o) {
+    const id = occId(o.planId, o.when.date);
+    if (id === o.id || state.occurrences[id]) return;
+    const old = o.id;
+    delete state.occurrences[old];
+    o.id = id;
+    o.date = o.when.date;
+    state.occurrences[id] = o;
+    for (const c of state.checkins) if (c.occId === old) c.occId = id;
+    for (const entry of [...state.plans, ...state.monthlyReviews]) if (entry.repeatOf === old) entry.repeatOf = id;
   }
 
   function savePlan(data, { editActualSlot = false } = {}) {
@@ -160,11 +198,36 @@ window.TFU = window.TFU || {};
     const { rhythm } = clean;
     let plan = data.id ? getPlan(data.id) : null;
     if (plan) {
+      const start = startFor(planForDisplay(plan), clean);
       // The editor submits the displayed slot. A metadata-only save can instead
       // pass the original plan unchanged, which must not cancel an existing move.
       const changedSlot = clean.date !== plan.date || clean.time !== plan.time;
       if (plan.rhythm === 'once' && rhythm === 'once' && (editActualSlot || changedSlot)) applyOneOffEdit(plan, clean);
+      if ((plan.rhythm === 'once') !== (rhythm === 'once')) {
+        const own = Object.values(state.occurrences).filter((o) => o.planId === plan.id);
+        if (rhythm === 'once' && own.some((o) => o.status !== 'pending' && (o.when?.date || o.date) === clean.date)) throw new Error(alreadyRecorded);
+        // Moves belonged to the old schedule. Kept, they'd hide the new date or repeat the plan.
+        for (const o of own) {
+          // Its Plan B, note and link to a check-in stay with the day it had been moved to.
+          if (o.when && (rhythm !== 'once' || o.status !== 'pending' || o.when.date === clean.date)) settle(o);
+          if (o.status === 'pending') delete o.when;
+        }
+      }
+      // Days before a new schedule began were never planned, so they can't turn up as unmarked.
+      const schedule = (p) => p.rhythm + { days: String(p.days), weekly: p.weekday, monthly: p.dayOfMonth }[p.rhythm];
+      const changed = schedule(plan) !== schedule(clean);
+      const before = { ...plan };
       Object.assign(plan, clean);
+      if (changed) plan.startDate = start;
+      // An evening moved to a day that only now joins the schedule is that day's occasion, not a second one.
+      // Any other move still makes sense, so it stays. So does a time chosen for that one evening.
+      if (changed && rhythm !== 'once') {
+        for (const o of Object.values(state.occurrences)) {
+          if (o.planId !== plan.id || !o.when || isDue(before, o.when.date) || !isDue(plan, o.when.date) || isDue(plan, o.date)) continue;
+          settle(o);
+          if (o.status === 'pending' && [before.time, plan.time].includes(o.when.time)) delete o.when;
+        }
+      }
     } else {
       plan = newPlan(clean);
       if (data.repeatOf && completedPlan(data.repeatOf)) plan.repeatOf = data.repeatOf;
@@ -182,6 +245,7 @@ window.TFU = window.TFU || {};
     if (plan.rhythm === 'once') return plan.date === k;
     if (plan.startDate && k < plan.startDate) return false;
     if (plan.rhythm === 'daily') return true;
+    if (plan.rhythm === 'days') return plan.days.includes(parseKey(k).getDay());
     if (plan.rhythm === 'weekly') return parseKey(k).getDay() === plan.weekday;
     if (plan.rhythm === 'monthly') return parseKey(k).getDate() === Math.min(plan.dayOfMonth, daysInMonth(k));
     return false;
@@ -213,6 +277,15 @@ window.TFU = window.TFU || {};
     };
   }
 
+  // Another evening of the same plan, moved to day k, takes the place of day k's own: nobody does the same thing twice at once.
+  // It remembers that in `covers`, so moving it another 15 minutes, even past midnight, doesn't bring day k's own back.
+  function takenOver(plan, k) {
+    const own = state.occurrences[occId(plan.id, k)];
+    if (own && (['done', 'skipped'].includes(own.status) || own.when || own.resumeNote || own.usedPlanB || own.arrangedAt || own.triedChange)) return false;
+    return Object.values(state.occurrences).some((o) => o.planId === plan.id && o.date !== k && o.when
+      && (o.covers === k || (o.when.date === k && o.when.time === plan.time)));
+  }
+
   // Everything that happens on day k: scheduled items not moved away, plus items moved here.
   function itemsForDate(k) {
     const out = [];
@@ -222,10 +295,13 @@ window.TFU = window.TFU || {};
       const id = occId(p.id, k);
       seen.add(id);
       const o = state.occurrences[id];
+      if (takenOver(p, k)) continue;
       if (((o && o.when && o.when.date) || k) === k) out.push(toItem(p, k, o));
     }
     for (const o of Object.values(state.occurrences)) {
-      if (seen.has(o.id) || !o.when || o.when.date !== k) continue;
+      // Something already done or skipped stays on its day, even if the plan's days change afterwards.
+      const day = o.when ? o.when.date : o.status !== 'pending' && o.date;
+      if (seen.has(o.id) || day !== k) continue;
       const p = getPlan(o.planId);
       if (p && !p.archived && !p.paused) out.push(toItem(p, o.date, o));
     }
@@ -259,7 +335,10 @@ window.TFU = window.TFU || {};
     while (day) {
       const occurrence = plan.id && state.occurrences[occId(plan.id, day)];
       const time = at(day, plan.time);
-      if (time >= now && (plan.rhythm === 'once' || !occurrence?.when) && (occurrence?.status ?? 'pending') === 'pending') {
+      if (time >= now && (plan.rhythm === 'once' || !occurrence?.when || getPlan(plan.id).rhythm === 'once') && (occurrence?.status ?? 'pending') === 'pending'
+        // Taken over by an evening that's still to come at this very time, the day is right as it is.
+        && (plan.rhythm === 'once' || !takenOver(plan, day) || Object.values(state.occurrences).some((o) => o.planId === plan.id
+          && o.status === 'pending' && o.when?.date === day && o.when.time === plan.time))) {
         return { date: day, time: plan.time, plan };
       }
       if (day >= '9999-12-31') break;
@@ -283,7 +362,7 @@ window.TFU = window.TFU || {};
       let day = scheduledOnOrAfter(plan, first);
       while (day && (!nextDay || day < nextDay)) {
         const o = state.occurrences[occId(plan.id, day)];
-        if (!o || ((o.status ?? 'pending') === 'pending' && (!o.when || o.when.date === day))) {
+        if (!takenOver(plan, day) && (!o || ((o.status ?? 'pending') === 'pending' && (!o.when || o.when.date === day)))) {
           nextDay = day;
           break;
         }
@@ -322,12 +401,14 @@ window.TFU = window.TFU || {};
     save();
   }
 
+  // A table to book or a sitter to ask belongs to a date, not to something that happens every day.
+  const canArrange = (plan) => plan.rhythm === 'weekly' || plan.rhythm === 'once';
   function setArranged(id, arranged) {
     const sep = id.lastIndexOf('@');
     const plan = getPlan(id.slice(0, sep));
     const date = id.slice(sep + 1);
     const existing = state.occurrences[id];
-    if (plan?.rhythm !== 'weekly' || plan.archived || plan.paused
+    if (!plan || !canArrange(plan) || plan.archived || plan.paused
       || (existing ? existing.status !== 'pending' : !isDue(plan, date))) return;
     if ((existing?.arrangedAt !== undefined) === arranged) return;
     const occurrence = ensureOcc(id);
@@ -336,7 +417,7 @@ window.TFU = window.TFU || {};
     save();
   }
 
-  function setFlowerTitle(id, title) {
+  function setFlowerTitle(id, title, notify = true) {
     const snapshot = completedPlan(id);
     if (!snapshot) return false;
     const o = state.occurrences[id];
@@ -344,28 +425,34 @@ window.TFU = window.TFU || {};
     const clean = String(title || '').trim().slice(0, 80);
     if (clean) o.flowerTitle = clean;
     else delete o.flowerTitle;
-    save();
+    save(notify);
     return true;
   }
 
   // Monthly goal (brief): "After the shared time, save one optional idea for next month.
   // Rescheduling keeps the idea available." It lives on the plan, so moving an occasion never loses it.
-  function setPlanIdea(planId, text) {
+  function setPlanIdea(planId, text, notify = true) {
     const plan = getPlan(planId);
     if (!plan) return false;
     const clean = String(text || '').trim().slice(0, 140);
     if (clean) plan.nextIdea = clean;
     else delete plan.nextIdea;
-    save();
+    save(notify);
     return true;
   }
 
   function skip(id) { const o = ensureOcc(id); o.status = 'skipped'; delete o.doneAt; save(); }
   function undo(id) { const o = ensureOcc(id); o.status = 'pending'; delete o.doneAt; save(); }
-  function moveOccurrence(o, plan, date, time) {
+  function moveOccurrence(o, plan, date, time, { late = false } = {}) {
+    // The day it stands in for so far. Evenings moved by an older version didn't write it down.
+    const joins = (when) => plan && when && when.date !== o.date && when.time === plan.time && isDue(plan, when.date);
+    const took = o.covers || (joins(o.when) && o.when.date);
     // Rejoining the regular schedule lets future edits to the series apply again.
     if (plan && date === o.date && time === plan.time && isDue(plan, date)) delete o.when;
     else o.when = { date, time };
+    delete o.covers;
+    if (joins(o.when)) o.covers = date;
+    else if (took && (late || took === date)) o.covers = took;
     o.status = 'pending';
     o.rescheduled = (o.rescheduled || 0) + 1;
   }
@@ -374,23 +461,66 @@ window.TFU = window.TFU || {};
     moveOccurrence(o, getPlan(o.planId), date, time);
     save();
   }
+  // One occasion by id, wherever it was moved to, or null once its plan is gone.
+  function getItem(id) {
+    const sep = id.lastIndexOf('@');
+    const plan = getPlan(id.slice(0, sep));
+    return plan && !plan.archived && !plan.paused ? toItem(plan, id.slice(sep + 1), state.occurrences[id]) : null;
+  }
+  // Running late: push the plan back, counting from now (to the next 5 minutes) if its time has passed.
+  function postpone(id, minutes) {
+    const item = getItem(id);
+    const start = at(item.date, item.time).getTime();
+    const from = start > Date.now() ? start : Math.ceil(Date.now() / 300000) * 300000;
+    const to = new Date(from);
+    let time;
+    // When the clocks go back, a time in the repeated hour means its first pass, which may be over. Then go further.
+    do {
+      to.setTime(to.getTime() + minutes * 60000);
+      time = `${String(to.getHours()).padStart(2, '0')}:${String(to.getMinutes()).padStart(2, '0')}`;
+    } while (at(dateKey(to), time) <= new Date());
+    moveOccurrence(ensureOcc(id), item.plan, dateKey(to), time, { late: true });
+    save();
+    return { date: dateKey(to), time };
+  }
   function setUsePlanB(id, on) { const o = ensureOcc(id); o.usedPlanB = !!on; save(); }
   // Saved without notifying, so typing in a textarea never re-renders the view under the cursor.
-  function setResumeNote(id, text) { const o = ensureOcc(id); o.resumeNote = String(text || ''); save(false); }
-
-  // Most recent non-empty "park your work" note from an earlier day, if any.
-  function lastResumeNote(beforeKey = dateKey()) {
-    let best = null;
-    for (const o of Object.values(state.occurrences)) {
-      if (!o.resumeNote || !o.resumeNote.trim() || o.resumeNoteCleared) continue;
-      const d = (o.when && o.when.date) || o.date;
-      if (d >= beforeKey) continue;
-      if (!best || d > best.date) best = { id: o.id, date: d, text: o.resumeNote };
-    }
-    return best;
+  function setResumeNote(id, text) { const o = ensureOcc(id); o.resumeNote = String(text || '');
+    // "Tomorrow" counts from the day it was written, wherever the plan moves. After midnight it still belongs to that evening.
+    const day = o.when?.date || o.date, today = dateKey();
+    o.resumeNoteOn = day < today ? day : today;
+    delete o.resumeNoteCleared;
+    save(false);
   }
+
+  const noteDay = (o) => o.resumeNoteOn || o.when?.date || o.date;
+
+  // The "park your work" notes from the last earlier day that has any. An evening with two plans can have two.
+  function resumeNotes(beforeKey = dateKey()) {
+    const notes = Object.values(state.occurrences)
+      .filter((o) => o.resumeNote?.trim() && !o.resumeNoteCleared && noteDay(o) < beforeKey)
+      .map((o) => ({ id: o.id, date: noteDay(o), text: o.resumeNote }));
+    const last = notes.map((n) => n.date).sort().at(-1);
+    return notes.filter((n) => n.date === last);
+  }
+  const lastResumeNote = (beforeKey) => resumeNotes(beforeKey)[0] || null;
   // Clear means gone: erase the private text too (it used to stay in storage and in exports, just hidden).
-  function clearResumeNote(id) { const o = state.occurrences[id]; if (o) { o.resumeNoteCleared = true; o.resumeNote = ''; save(); } }
+  // Notes from older days go with it. Newer ones had replaced them, so they'd only come back out of date.
+  // Returns a function that puts them back, for Undo.
+  function clearResumeNote(id) {
+    const note = state.occurrences[id];
+    if (!note) return;
+    const until = noteDay(note);
+    const cleared = Object.values(state.occurrences).filter((o) => o.resumeNote && (o === note || noteDay(o) < until)).map((o) => [o.id, o.resumeNote]);
+    const set = (o, text) => { o.resumeNote = text; o.resumeNoteCleared = !text; };
+    for (const [key] of cleared) set(state.occurrences[key], '');
+    save();
+    return () => {
+      // Not over something written since.
+      for (const [key, text] of cleared) if (!state.occurrences[key]?.resumeNote) set(ensureOcc(key), text);
+      save();
+    };
+  }
 
   const occurrences = () => Object.values(state.occurrences);
   const leafCount = () => occurrences().filter((o) => o.status === 'done').length;
@@ -467,12 +597,19 @@ window.TFU = window.TFU || {};
       .sort((a, b) => a.doneAt - b.doneAt);
     return hits.length ? { occurrence: hits[0], review: byId.get(hits[0].triedChange) } : null;
   }
+  // Nobody has a week to look back on in their first few days.
+  const usedFor = (days, now) => state.plans.some((p) => now - (p.createdAt || 0) >= days * 864e5);
+
   // A review is due when there's been no review for 6 days and something happened (done or skipped) this week.
   function reviewDue(now = Date.now()) {
     const last = reviews()[0];
-    if (last && now - last.at < 6 * 864e5) return false;
+    if (!usedFor(6, now) || (last && now - last.at < 6 * 864e5)) return false;
     const weekAgo = dateKey(new Date(now - 7 * 864e5));
-    return Object.values(state.occurrences).some((o) => (o.status === 'done' || o.status === 'skipped') && ((o.when && o.when.date) || o.date) >= weekAgo);
+    return Object.values(state.occurrences).some((o) => {
+      const day = o.when?.date || o.date;
+      // A day can be skipped ahead. That hasn't happened yet.
+      return day >= weekAgo && (o.status === 'done' || (o.status === 'skipped' && day <= dateKey(new Date(now))));
+    });
   }
 
   // ---------- monthly review (X9) ----------
@@ -503,7 +640,7 @@ window.TFU = window.TFU || {};
   // in the last 20 days and at least one plan was kept in the last 30. Skipping costs nothing.
   function monthlyReviewDue(now = Date.now()) {
     const last = monthlyReviews()[0];
-    if (last && now - last.at < 20 * 864e5) return false;
+    if (!usedFor(14, now) || (last && now - last.at < 20 * 864e5)) return false;
     const d = new Date(now);
     const dayOfMonth = d.getDate();
     const daysInMonth = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
@@ -532,10 +669,18 @@ window.TFU = window.TFU || {};
   function markFollowUpAsked(id) {
     const f = state.followUps.find((x) => x.id === id);
     if (!f) return;
+    const { text } = f;
     f.status = 'asked'; f.doneAt = Date.now(); f.text = ''; // the private detail isn't kept once it has served its purpose
     save();
+    return () => { // for Undo
+      const asked = state.followUps.find((x) => x.id === id && x.status === 'asked');
+      if (!asked) return;
+      delete asked.doneAt;
+      Object.assign(asked, { status: 'open', text });
+      save();
+    };
   }
-  function snoozeFollowUp(id, askOn) { const f = state.followUps.find((x) => x.id === id); if (f) { f.askOn = askOn; save(); } }
+  function snoozeFollowUp(id, askOn) { const f = state.followUps.find((x) => x.id === id); if (f && /^\d{4}-\d{2}-\d{2}$/.test(askOn)) { f.askOn = askOn; save(); } }
   // Clear = delete. Returns the removed entry for Undo.
   function clearFollowUp(id) {
     const f = state.followUps.find((x) => x.id === id) || null;
@@ -567,7 +712,7 @@ window.TFU = window.TFU || {};
     const day = (value) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && dateKey(parseKey(value)) === value;
     const clock = (value) => typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
     const timestamp = (value) => Number.isFinite(value) && Math.abs(value) <= 8.64e15;
-    const wrap = (value) => Number.isFinite(value) && value >= 0;
+    const wrap = (value) => Number.isFinite(value) && value >= 0 && value <= 1440;
     const flag = (value) => typeof value === 'boolean';
     const optional = (value, validate) => value === undefined || validate(value);
     const snapshot = (value) => record(value) && strings(value, 'cue', 'action', 'planB') && clock(value.time) && wrap(value.wrapUp);
@@ -586,7 +731,8 @@ window.TFU = window.TFU || {};
 
     if (!validEntries(data.plans, (p) => strings(p, 'cue', 'action')
       && Boolean(p.cue.trim()) && Boolean(p.action.trim()) && clock(p.time)
-      && ['once', 'daily', 'weekly', 'monthly'].includes(p.rhythm) && (p.rhythm !== 'once' || day(p.date))
+      && ['once', 'daily', 'days', 'weekly', 'monthly'].includes(p.rhythm) && (p.rhythm !== 'once' || day(p.date))
+      && (p.rhythm !== 'days' || (Array.isArray(p.days) && p.days.length > 0 && p.days.every((n) => Number.isInteger(n) && n >= 0 && n <= 6)))
       && optional(p.startDate, day) && optional(p.wrapUp, wrap)
       && optional(p.paused, flag) && optional(p.archived, flag)
       && optional(p.planB, (value) => typeof value === 'string')
@@ -597,13 +743,14 @@ window.TFU = window.TFU || {};
     if (!record(data.occurrences) || !Object.entries(data.occurrences).every(([key, o]) =>
       record(o) && planIds.has(o.planId) && day(o.date) && key === o.id && key === occId(o.planId, o.date)
       && ['pending', 'done', 'skipped'].includes(o.status) && optional(o.doneAt, timestamp)
-      && optional(o.arrangedAt, timestamp)
+      && optional(o.arrangedAt, timestamp) && optional(o.covers, day)
       && optional(o.usedPlanB, flag) && optional(o.resumeNoteCleared, flag)
       && (o.completedPlan == null || snapshot(o.completedPlan))
-      && optional(o.resumeNote, (value) => typeof value === 'string')
+      && optional(o.resumeNote, (value) => typeof value === 'string') && optional(o.resumeNoteOn, day)
       && optional(o.flowerTitle, (value) => typeof value === 'string')
       && (o.when == null || (record(o.when) && day(o.when.date) && clock(o.when.time))))) invalid();
     if (!validEntries(checkins, (c) => day(c.date) && timestamp(c.at) && strings(c, 'note')
+      && (c.occId == null || typeof c.occId === 'string')
       && Array.isArray(c.words) && c.words.length <= 2 && c.words.every((word) => typeof word === 'string'))
       || !validEntries(reviews, (r) => day(r.date) && timestamp(r.at) && strings(r, 'present', 'easier', 'change'))
       || !validEntries(monthlyReviews, (m) => day(m.date) && timestamp(m.at) && strings(m, 'more', 'letGo')
@@ -622,7 +769,7 @@ window.TFU = window.TFU || {};
     next.storageGeneration = `restore-${uid()}`;
     // Keep the current in-memory state if storage is unavailable or full.
     try { localStorage.setItem(KEY, JSON.stringify(next)); }
-    catch { throw new Error('This browser could not save the backup. Your current data is still here.'); }
+    catch { throw new Error('The backup could not be saved. Your current data is still here.'); }
     state = next;
     clearUndo();
     emit();
@@ -640,7 +787,7 @@ window.TFU = window.TFU || {};
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     plans, activePlans, getPlan, planForDisplay, savePlan, importPlans, setPaused, archivePlan, unarchivePlan, isDue,
     itemsForDate, itemsCuedOn, cueTime, nextItemAfter, previewSlot, occurrences,
-    complete, setArranged, skip, undo, reschedule, setUsePlanB, setResumeNote, lastResumeNote, clearResumeNote,
+    getItem, complete, canArrange, setArranged, skip, undo, reschedule, postpone, setUsePlanB, setResumeNote, resumeNotes, lastResumeNote, clearResumeNote,
     leafCount, completedPlan, setFlowerTitle, setPlanIdea, getSettings, setSetting, exportData, parseBackup, restoreBackup, deleteAllData,
     checkins, addCheckin, editCheckin, deleteCheckin, restoreCheckin, reviews, addReview, deleteReview,
     activeChange, setTriedChange, rhythmEarned, reviewDue,

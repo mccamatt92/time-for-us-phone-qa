@@ -3,6 +3,9 @@
 
   const { h, dates, fmt, store } = TFU;
   const leavesPerFlower = 5;
+  const mostBranches = 24; // after 120 leaves the oldest branches go, so the plant stays quick to draw and scroll
+  const memoryPage = 12;
+  let memoriesShown = memoryPage; // kept while the app is open, so saving a title doesn't fold the list
 
   function svg(tag, attributes, ...children) {
     const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -11,8 +14,8 @@
     return node;
   }
 
-  function branch(index, bottom, leafCount) {
-    const direction = index % 2 ? -1 : 1;
+  function branch(index, bottom, leafCount, side) {
+    const direction = side % 2 ? -1 : 1;
     const branchY = bottom - 29 - index * 56;
     const leaves = Array.from({ length: leafCount }, (_, step) => {
       const x = 14 + step * 10;
@@ -35,13 +38,15 @@
   }
 
   function plant(leaves, flowers) {
-    const branches = Math.ceil(leaves / leavesPerFlower);
+    const grown = Math.ceil(leaves / leavesPerFlower);
+    const branches = Math.min(mostBranches, grown);
+    const gone = grown - branches;
     const height = Math.max(212, 144 + branches * 56);
     const bottom = height - 40;
     const visibleBranches = Array.from({ length: branches }, (_, index) =>
-      branch(index, bottom, Math.min(leavesPerFlower, leaves - index * leavesPerFlower)));
+      branch(index, bottom, Math.min(leavesPerFlower, leaves - (gone + index) * leavesPerFlower), gone + index));
 
-    return svg('svg', {
+    const picture = svg('svg', {
       class: 'garden-plant', viewBox: `0 0 320 ${height}`, role: 'img',
       'aria-label': `Your plant: ${leaves} ${leaves === 1 ? 'leaf' : 'leaves'}, ${flowers} ${flowers === 1 ? 'flower' : 'flowers'}`,
     },
@@ -53,10 +58,25 @@
       ...visibleBranches,
       svg('path', { class: 'plant-pot', d: `M 134 ${bottom} H 186 L 180 ${bottom + 27} H 140 Z` }),
       svg('path', { class: 'plant-pot-rim', d: `M 131 ${bottom} H 189` }));
+    // Show the whole plant, pot included, until it's so tall that the leaves would get too small. Then it scrolls.
+    picture.style.maxWidth = `${Math.max(200, Math.round(320 * 320 / height))}px`;
+    return picture;
   }
 
+  // The same plant for the end of the day on Today, or null when there's nothing to show.
+  TFU.gardenPicture = () => {
+    const leaves = store.leafCount();
+    if (!leaves || !store.getSettings().garden) return null;
+    return h('a', { class: 'rest-garden', href: '#/garden' },
+      h('span', { class: 'rest-plant' }, plant(leaves, Math.floor(leaves / leavesPerFlower))),
+      h('span', null, 'See your garden'));
+  };
+
   function completedDay(occurrence) {
-    return occurrence.doneAt ? dates.dateKey(new Date(occurrence.doneAt)) : occurrence.date;
+    // The day it happened, even if it was marked later. A plan done early counts on the day it was done.
+    const planned = occurrence.when?.date || occurrence.date;
+    const marked = occurrence.doneAt ? dates.dateKey(new Date(occurrence.doneAt)) : planned;
+    return marked < planned ? marked : planned;
   }
 
   function achievement(name, rule, occurrence) {
@@ -69,6 +89,7 @@
       h('span', { class: occurrence ? 'small garden-earned' : 'small muted' }, earned));
   }
 
+  let naming = false; // an open title dialog mustn't close because another tab saved something
   function flowerMemory(occurrence, snapshot) {
     const title = occurrence.flowerTitle;
     const name = title || snapshot.action;
@@ -81,16 +102,20 @@
     const notice = h('p', { class: 'error', role: 'status' });
     const dialog = h('dialog', {
       class: 'edit-dialog', 'aria-labelledby': `heading-${editorId}`,
-      onClose() { TFU.dirty = false; },
+      onClose() {
+        TFU.dirty = naming = false;
+        TFU.refresh(); // catch up with anything another tab saved meanwhile
+      },
     },
       h('h3', { id: `heading-${editorId}` }, title ? 'Edit flower title' : 'Name this flower'),
       h('form', {
         onSubmit(event) {
           event.preventDefault();
-          const wasDirty = TFU.dirty;
-          TFU.dirty = false;
+          // Nothing typed, nothing to save: another tab may have named it since.
+          if (!TFU.dirty) return dialog.close();
+          TFU.dirty = naming = false;
           if (!store.setFlowerTitle(occurrence.id, edit.value)) {
-            TFU.dirty = wasDirty;
+            TFU.dirty = naming = true;
             notice.textContent = 'This plan is no longer marked done';
             return;
           }
@@ -117,6 +142,7 @@
         onClick() {
           edit.value = title || '';
           notice.textContent = '';
+          naming = true;
           dialog.showModal();
         },
       }, title ? 'Edit flower title' : 'Name this flower'),
@@ -124,8 +150,9 @@
   }
 
   TFU.registerView('garden', {
-    live: () => !TFU.dirty,
+    live: () => !TFU.dirty && !naming,
     render(root) {
+      naming = false;
       root.append(h('h1', null, 'Garden'));
       if (!store.getSettings().garden) {
         root.append(h('section', { class: 'card settings-card' },
@@ -169,30 +196,44 @@
       const memories = finished
         .filter((item, index) => item.flowerTitle || (index + 1) % leavesPerFlower === 0)
         .reverse()
-        .map((item) => {
-          const snapshot = store.completedPlan(item.id);
-          return snapshot ? flowerMemory(item, snapshot) : null;
-        })
-        .filter(Boolean);
+        // Newest first by the day shown. A forgotten plan can be marked days later.
+        .sort((a, b) => completedDay(b).localeCompare(completedDay(a)))
+        .filter((item) => store.completedPlan(item.id));
+      const memoryRows = (from, to) => memories.slice(from, to).map((item) => flowerMemory(item, store.completedPlan(item.id)));
+      const memoryList = h('ul', { class: 'card garden-memory-list' }, memoryRows(0, memoriesShown));
+      const older = h('button', {
+        class: 'btn', type: 'button', hidden: memories.length <= memoriesShown,
+        onClick() {
+          const from = memoriesShown;
+          memoriesShown += memoryPage;
+          memoryList.append(...memoryRows(from, memoriesShown));
+          older.hidden = memories.length <= memoriesShown;
+          memoryList.children[from].querySelector('button').focus();
+        },
+      }, 'Show older flowers');
 
       // Native append() would print a null child as the text "null", so filter the optional sections.
       root.append(...[
         h('section', { id: 'garden-progress', tabindex: -1, class: 'card garden-bed', 'aria-label': 'Garden progress' },
           h('div', { class: 'garden-tally' },
-            h('p', { class: 'plan-sentence' }, `${leaves} ${leaves === 1 ? 'leaf' : 'leaves'} and ${flowers} ${flowers === 1 ? 'flower' : 'flowers'}`)),
+            h('p', { class: 'plan-sentence' }, !leaves ? 'Your first leaf is one kept plan away' : `${leaves} ${leaves === 1 ? 'leaf' : 'leaves'} and ${flowers} ${flowers === 1 ? 'flower' : 'flowers'}`),
+            leaves ? null : h('p', { class: 'muted' }, 'Each plan you keep adds a leaf, and every fifth leaf opens a flower. Missing a plan takes nothing away.'),
+            leaves ? null : store.plans().some((plan) => !plan.archived)
+              ? h('a', { class: 'btn', href: '#/today' }, 'Go to Today')
+              : h('a', { class: 'btn primary', href: '#/plans/new' }, 'Make a plan')),
           h('figure', { class: 'garden-window' },
             h('div', {
               class: 'garden-pane',
-              tabindex: leaves > 10 ? 0 : null,
-              role: leaves > 10 ? 'region' : null,
-              'aria-label': leaves > 10 ? 'Garden window' : null,
+              tabindex: leaves > 30 ? 0 : null,
+              role: leaves > 30 ? 'region' : null,
+              'aria-label': leaves > 30 ? 'Garden window' : null,
             }, plant(leaves, flowers)),
             h('figcaption', null, flowering
               ? 'Five more completed plans will open another flower'
-              : `${progress} of ${leavesPerFlower} leaves toward your next flower`))),
+              : `${progress} of ${leavesPerFlower} leaves toward your ${flowers ? 'next' : 'first'} flower`))),
         memories.length ? h('section', { class: 'garden-memories', 'aria-labelledby': 'flower-memories' },
           h('h2', { id: 'flower-memories' }, 'Flower memories'),
-          h('ul', { class: 'card garden-memory-list' }, memories)) : null,
+          memoryList, older) : null,
         h('h2', null, 'Achievements'),
         h('ul', { class: 'card garden-achievements' },
           achievement('Made Time', 'Mark your first plan done', finished[0]),

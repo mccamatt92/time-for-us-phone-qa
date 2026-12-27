@@ -26,8 +26,11 @@
     </nav>
   </header>
 
+  <p id="save-failed" class="save-failed" role="alert" hidden>Your latest changes aren’t being saved. Free up some space on this device, then make a change to try again. You can also <a href="#/settings">export your data in Settings</a>.</p>
+  <!-- Always here, because screen readers can miss a message that arrives together with its own box. -->
+  <p id="reminder-said" class="visually-hidden" role="status"></p>
   <aside id="reminder" class="reminder" aria-label="Plan reminder" hidden>
-    <span role="status"></span>
+    <span data-text></span>
     <a href="#/today">Open Today</a>
     <span class="reminder-again" data-again-controls>
       <label for="reminder-again-min">Once more in</label>
@@ -48,13 +51,18 @@
   <script src="js/dom.js"></script>
   <script src="js/store.js"></script>
   <script src="js/app.js"></script>
+  <script src="js/float.js"></script>
+  <script src="js/alert.js"></script>
+  <script src="js/backup.js"></script>
+  <script src="js/sponsor.js"></script>
   <script src="js/today.js"></script>
   <script src="js/plans.js"></script>
   <script src="js/garden.js"></script>
   <script src="js/reminders.js"></script>
   <script src="js/sheets.js"></script>
+  <script src="js/after-hours.js"></script>
   <script src="js/settings.js"></script>
   <script src="js/review.js"></script>
-  <script>TFU.start();</script>
+  <script>TFU.start(); TFU.float.start(); TFU.backup.start();</script>
 </body>
 </html>

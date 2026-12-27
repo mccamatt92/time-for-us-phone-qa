@@ -8,8 +8,12 @@
   const D = TFU.dates;
   const WORDS = ['calm', 'glad', 'excited', 'tired', 'drained', 'worried', 'frustrated', 'unsure', 'overwhelmed'];
 
+  TFU.cueChange = 'Move my wrap-up cue earlier';
+  // Reviews saved before the wording changed said by how much.
+  TFU.isCueChange = (text) => /^Move my wrap-up cue (10 minutes )?earlier$/.test(text);
+
   // ---------- check-in: one or two words, optional note, optional link to tonight's plan ----------
-  TFU.checkinCard = ({ occId = null } = {}) => {
+  TFU.checkinCard = ({ occId = null, action = '' } = {}) => {
     const picked = [];
     let saving = false;
     const chips = WORDS.map((w) => h('button', {
@@ -31,8 +35,7 @@
     }, 'Save');
     const more = h('div', { class: 'checkin-more', hidden: true },
       h('div', { class: 'checkin-fields' }, own, note),
-      link ? h('label', { class: 'setting-toggle', for: 'checkin-link' }, link, 'About tonight’s plan') : null,
-      feedback,
+      link ? h('label', { class: 'setting-toggle', for: 'checkin-link' }, link, `About “${action}”`) : null,
       h('div', { class: 'actions' },
         save,
         h('a', { class: 'btn quiet small', href: '#/review' }, 'Weekly review')));
@@ -51,9 +54,11 @@
     function toggle(w) {
       const i = picked.indexOf(w);
       if (i >= 0) picked.splice(i, 1);
-      else { picked.push(w); if (picked.length > 2) picked.shift(); }
+      else picked.push(w);
+      const dropped = picked.length > 2 && picked.shift();
       chips.forEach((c) => c.setAttribute('aria-pressed', String(picked.includes(c.textContent))));
       updateLimit();
+      if (dropped) feedback.textContent = `Two at most, so “${dropped}” was removed`;
     }
     own.addEventListener('input', updateLimit);
 
@@ -64,7 +69,7 @@
         today.length ? h('span', { class: 'small muted' }, `Today: ${today.map((c) => c.words.join(' & ') || 'a note').join(', ')}`) : null),
       h('div', { class: 'chips', role: 'group', 'aria-label': 'Pick one or two words' }, chips,
         h('button', { class: 'chip', type: 'button', onClick() { more.hidden = false; own.focus(); } }, 'my own word')),
-      more);
+      feedback, more);
     // The router carries this only across a live refresh, never navigation or a data reset.
     // Saving emits synchronously. Let that refresh install a blank card.
     card.readDraft = () => {
@@ -126,13 +131,15 @@
     return parts.join(', ');
   }
 
-  function planEntry({ o, action, completed }, source) {
+  const times = (n) => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`);
+
+  function planEntry({ o, action, completed, count = 1 }, source) {
     const arranged = o.arrangedAt !== undefined;
     const status = o.status === 'done' ? 'Kept'
       : o.status === 'skipped' ? 'Skipped' : 'Arranged';
     return h('div', { class: 'week-plan' },
       h('p', null,
-        h('span', { class: 'small muted' }, arranged && o.status !== 'pending' ? `Arranged, then ${status.toLowerCase()}` : status),
+        h('span', { class: 'small muted' }, arranged && o.status !== 'pending' ? `Arranged, then ${status.toLowerCase()}` : status, count > 1 ? ` ${times(count)}` : ''),
         action),
       completed ? h('a', { class: 'btn link small week-repeat',
         href: `#/plans/new?repeat=${encodeURIComponent(o.id)}&source=${source}`,
@@ -141,7 +148,7 @@
 
   function suggestions() {
     const out = [];
-    if (store.activePlans().some((p) => p.wrapUp)) out.push('Move my wrap-up cue 10 minutes earlier');
+    if (store.activePlans().some((p) => p.wrapUp)) out.push(TFU.cueChange);
     if (store.activePlans().some((p) => p.planB)) out.push('Offer Plan B sooner on long days');
     out.push('Leave my phone charging at plan time', 'Write tomorrow’s first task before I close the laptop');
     return out.slice(0, 3);
@@ -204,6 +211,7 @@
   // ---------- monthly review (X9) ----------
   // Brief: about two minutes. "What would I like more of next month? What can I let go of?"
   // Pick a moment to repeat (planned through "Do this again") and optionally pause a recurring plan.
+  const dayName = new Intl.DateTimeFormat(undefined, { dateStyle: 'long' });
   const monthName = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' });
 
   // Brief: "Use plain summaries such as 'You logged calm after two walks this month.'" Only check-ins the
@@ -222,7 +230,6 @@
         pairs.get(key).entries.push(c);
       }
     }
-    const times = (n) => (n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`);
     return [...pairs.values()].sort((a, b) => b.entries.length - a.entries.length).slice(0, 3).map(({ word, action, entries }) => {
       const after = entries.every((c) => Number.isFinite(finished.get(c.occId)) && finished.get(c.occId) <= c.at);
       const line = after
@@ -243,10 +250,12 @@
       .filter((o) => o.status === 'done' && occurrenceDay(o) >= since && store.completedPlan(o.id))
       .sort((a, b) => occurrenceDay(b).localeCompare(occurrenceDay(a)) || (b.doneAt || 0) - (a.doneAt || 0));
     // One choice per moment: a plan kept three times is offered once, at its latest occasion.
-    const seen = new Set();
+    const counts = new Map();
+    const nameOf = (o) => store.completedPlan(o.id).action.trim().toLowerCase();
     const moments = kept.filter((o) => {
-      const key = store.completedPlan(o.id).action.trim().toLowerCase();
-      return !seen.has(key) && seen.add(key);
+      const count = counts.get(nameOf(o)) || 0;
+      counts.set(nameOf(o), count + 1);
+      return !count;
     });
     const dayLabel = (o) => fmt.day(occurrenceDay(o)).replace(/^(Today|Yesterday)$/, (d) => d.toLowerCase());
     const recurring = store.activePlans().filter((p) => p.rhythm !== 'once');
@@ -284,7 +293,10 @@
         }, 'Resume') : null;
         return h('details', { class: 'review-record' },
           h('summary', null,
-            h('time', { datetime: r.month }, monthName.format(D.parseKey(r.month + '-01'))),
+            // Two saved in one month would otherwise look like the same review.
+            stored.some((other) => other !== r && other.month === r.month)
+              ? h('time', { datetime: r.date }, dayName.format(D.parseKey(r.date)))
+              : h('time', { datetime: r.month }, monthName.format(D.parseKey(r.month + '-01'))),
             h('span', null, r.more || r.letGo || 'No notes')),
           h('div', { class: 'review-record-body' },
             r.more ? h('div', null, h('h3', null, 'More of next month'), h('p', null, r.more)) : null,
@@ -316,11 +328,11 @@
             const lines = linkedSummaries(since, today);
             return lines.length ? h('ul', { class: 'month-links', id: 'month-links' }, lines.map((line) => h('li', null, line))) : null;
           })(),
-          kept.length ? h('ol', { class: 'week' }, kept.map((o) => {
+          kept.length ? h('ol', { class: 'week' }, moments.map((o) => {
             const completed = store.completedPlan(o.id);
             return h('li', { class: 'week-day' },
               h('time', { class: 'week-date', datetime: occurrenceDay(o) }, fmt.day(occurrenceDay(o))),
-              h('div', { class: 'week-items' }, planEntry({ o, action: completed.action, completed }, 'month')));
+              h('div', { class: 'week-items' }, planEntry({ o, action: completed.action, completed, count: counts.get(nameOf(o)) }, 'month')));
           })) : null),
         h('form', {
           class: 'card review-form', onSubmit(e) {
@@ -408,20 +420,37 @@
             }, 'Delete')));
       }
 
+      // Forgetting to press Done shouldn't lose the evening.
+      function unmarkedEntry(item) {
+        return h('div', { class: 'week-plan' },
+          h('p', null, h('span', { class: 'small muted' }, item.arranged ? 'Arranged, not marked' : 'Not marked'), item.action),
+          h('button', { class: 'btn link small week-repeat', type: 'button', 'aria-label': `It happened: ${item.action}, ${fmt.day(item.date)}`,
+            onClick() {
+              store.complete(item.id);
+              refreshWeek();
+              range.focus();
+              TFU.toast('Marked as done', { action: { label: 'Undo', onClick() { store.undo(item.id); refreshWeek(); } } });
+            } }, 'It happened'));
+      }
+
       function refreshWeek() {
-        const rows = weekRows(end);
+        const rows = weekRows(end).map((row) => ({ ...row, unmarked: row.day < today
+          ? store.itemsForDate(row.day).filter((item) => item.status === 'pending') : [] }));
         const first = rows[0].day;
         range.textContent = shortDate.formatRange?.(D.parseKey(first), D.parseKey(end))
           || `${shortDate.format(D.parseKey(first))} – ${shortDate.format(D.parseKey(end))}`;
         previousWeek.disabled = !store.checkins().some((c) => c.date < first)
-          && !reviewablePlans().some((o) => occurrenceDay(o) < first);
+          && !reviewablePlans().some((o) => occurrenceDay(o) < first)
+          // Evenings nobody marked count too.
+          && !store.activePlans().some((p) => (p.rhythm === 'once' ? p.date : p.startDate) < first);
         nextWeek.disabled = end === today;
         weekSummary.textContent = summary(rows);
         list.replaceChildren(...rows.map((row) => h('li', { class: 'week-day' },
           h('time', { class: 'week-date', datetime: row.day }, fmt.day(row.day)),
           h('div', { class: 'week-items' },
-            !row.plans.length && !row.entries.length ? h('span', { class: 'small muted' }, 'No entries') : null,
-            row.plans.map(plan => planEntry(plan, 'week')),
+            !row.plans.length && !row.entries.length && !row.unmarked.length ? h('span', { class: 'small muted' }, 'No entries') : null,
+            row.plans.filter(({ o }) => !row.unmarked.some((item) => item.id === o.id)).map(plan => planEntry(plan, 'week')),
+            row.unmarked.map(unmarkedEntry),
             row.entries.map((entry) => renderEntry(entry, row.day))))));
       }
       refreshWeek();
@@ -469,7 +498,8 @@
             e.preventDefault();
             TFU.dirty = false;
             store.addReview({ present: present.value, easier: easier.value, change: change.value });
-            TFU.toast(change.value.trim() ? 'Saved. Your change will show on Today.' : 'Review saved.');
+            TFU.toast(TFU.isCueChange(change.value.trim()) ? 'Saved. To move the cue itself, choose Edit plan on Today.'
+              : change.value.trim() ? 'Saved. Your change will show on Today.' : 'Review saved.');
             TFU.navigate('#/today');
           },
         },

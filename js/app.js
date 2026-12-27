@@ -23,35 +23,80 @@ window.TFU = window.TFU || {};
   const typed = new WeakSet();
   document.addEventListener('input', (e) => { if (e.target.matches?.('[data-keep-draft]')) typed.add(e.target); });
 
-  function render(keepScroll = false) {
+  // Where a screen reader and the Tab key carry on from when what they were on is gone.
+  TFU.focusPage = (id) => {
+    const heading = document.getElementById(id) || document.querySelector('#view h1');
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+    // Someone using the keyboard needs to see where they are. Anyone else keeps their place.
+    if (heading.matches(':focus-visible')) heading.scrollIntoView({ block: 'nearest' });
+  };
+  // Back to what had the focus, by its id, or the top of the page.
+  function focusAgain(id) {
+    document.getElementById(id)?.focus({ preventScroll: true });
+    if (document.activeElement === document.body) TFU.focusPage(id);
+    else if (document.activeElement.matches(':focus-visible')) document.activeElement.scrollIntoView({ block: 'nearest' });
+  }
+  const nameOf = (el) => el.getAttribute('aria-label') || el.textContent;
+  const alike = (root, el) => [...root.querySelectorAll(el.tagName)].filter((other) => nameOf(other) === nameOf(el));
+
+  // staying: Today switching to another plan, e.g. from a reminder. A half-typed check-in or follow-up belongs to the day, not the plan.
+  function render(keepScroll = false, staying = false) {
     const route = parseHash();
     const view = views[route.name] || views.today;
     if (cleanup) { try { cleanup(); } catch (e) { console.error(e); } cleanup = null; }
     const root = document.getElementById('view');
     const y = window.scrollY;
     const active = document.activeElement;
-    const focusId = keepScroll && root.contains(active) ? active.id : null;
-    const checkin = keepScroll ? root.querySelector('.checkin')?.readDraft?.() : null;
-    const drafts = keepScroll
-      ? [...root.querySelectorAll('[data-keep-draft][id]')].filter((el) => typed.has(el)).map((el) => [el.id, el.value])
-      : [];
+    const held = keepScroll && active !== root && root.contains(active);
+    // Never a field or a named control: typing, or a second press, would land on another plan.
+    const place = held && !active.id && active.matches('button, a, summary') ? alike(root, active).indexOf(active) : -1;
+    const carry = (el) => keepScroll || (staying && el.id.startsWith('fu-'));
+    const near = held && active.closest('section')?.querySelector('h2[id]')?.id;
+    const checkin = keepScroll || staying ? root.querySelector('.checkin')?.readDraft?.() : null;
+    const drafts = [...root.querySelectorAll('[data-keep-draft][id]')].filter((el) => typed.has(el) && carry(el)).map((el) => [el.id, el.value, el.closest('details')?.open]);
+    // Small forms behind a button stay open too.
+    const opened = [...root.querySelectorAll('[data-keep-open][aria-expanded="true"]')].filter(carry).map((el) => el.id);
     root.replaceChildren();
     current = { route, view };
     const r = view.render(root, route);
     if (typeof r === 'function') cleanup = r;
     if (checkin) root.querySelector('.checkin')?.restoreDraft?.(checkin);
+    for (const id of opened) document.getElementById(id)?.click();
+    if (opened.length) { // opening one moves the focus, so put it back
+      if (active.isConnected) active.focus({ preventScroll: true });
+      else document.activeElement.blur();
+    }
     // Restore only text that differs from what was rendered (i.e. not yet saved), and reopen its box.
-    for (const [id, value] of drafts) {
+    for (const [id, value, open] of drafts) {
       const el = document.getElementById(id);
-      if (!el || el.value === value) continue;
-      el.value = value;
+      if (!el) continue;
+      if (open) el.closest('details').open = true;
       typed.add(el);
-      el.closest('details')?.setAttribute('open', '');
+      if (el.value === value) continue;
+      // Already saved as it was typed, so what's stored is the newest, perhaps from another tab.
+      // Writing the old text back would undo that. Only a space still being typed is put back.
+      if (el.hasAttribute('data-saves-itself')) {
+        if (value.trim() === el.value) el.value = value;
+        continue;
+      }
+      el.value = value;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
     }
     // Live re-renders keep the reader's place; a new page starts at the top.
     window.scrollTo(0, keepScroll ? y : 0);
-    if (focusId && document.activeElement === document.body) {
-      document.getElementById(focusId)?.focus({ preventScroll: true });
+    // Back to the same control, or failing that, the heading above it or the top of the page.
+    if (held) {
+      const same = place < 0 ? document.getElementById(active.id) : alike(root, active)[place];
+      same?.focus({ preventScroll: true });
+      if (document.activeElement === document.body) TFU.focusPage(near);
+    }
+    if (!keepScroll) {
+      document.title = `${view === views.today ? 'Today' : root.querySelector('h1').textContent} - Time for Us`;
+      // A new page says its name, unless it has already put the focus somewhere better.
+      if (started && (document.activeElement === root || !root.contains(document.activeElement))) TFU.focusPage();
+      started = true;
+      toastWaits = false;
     }
     document.querySelectorAll('[data-tab]').forEach((a) => {
       if (a.dataset.tab === route.name) a.setAttribute('aria-current', 'page');
@@ -62,39 +107,60 @@ window.TFU = window.TFU || {};
   // Unsaved-changes guard: a form sets TFU.dirty = true on input and false right before it saves.
   // Leaving the route (or closing the tab) while dirty asks first. A new render always starts clean.
   TFU.dirty = false;
+  // Today's small fields keep their text through a live refresh, but not through leaving.
+  const unsaved = () => TFU.dirty
+    || Boolean(document.querySelector('.checkin .chip[aria-pressed="true"]'))
+    || [...document.querySelectorAll('#checkin-own, #checkin-note, #fu-text, #sheet-rows:not([data-saved])')].some((field) => field.value.trim() && !field.closest('[hidden]'));
+  let started = false;
+  let toastWaits = false;
   let lastHash = location.hash;
   function onHashChange() {
-    if (TFU.dirty && !window.confirm('Leave without saving? What you typed will be lost.')) {
+    const staying = parseHash().name === 'today' && current.route.name === 'today';
+    if (!staying && unsaved() && !window.confirm('Leave without saving? What you typed will be lost.')) {
       history.replaceState(null, '', lastHash || '#/today'); // does not fire hashchange
       return;
     }
     TFU.dirty = false;
     lastHash = location.hash;
-    render();
+    render(false, staying);
   }
-  window.addEventListener('beforeunload', (e) => { if (TFU.dirty) { e.preventDefault(); e.returnValue = ''; } });
+  window.addEventListener('beforeunload', (e) => { if (unsaved()) { e.preventDefault(); e.returnValue = ''; } });
 
-  TFU.navigate = (hash) => { if (location.hash === hash) { TFU.dirty = false; render(); } else location.hash = hash; };
+  TFU.navigate = (hash) => {
+    if (location.hash !== hash) { location.hash = hash; return; }
+    TFU.dirty = false;
+    render(false, parseHash().name === 'today');
+  };
   TFU.refresh = () => {
     if (!current) return;
     const live = typeof current.view.live === 'function' ? current.view.live(current.route) : current.view.live !== false;
-    if (live) render(true);
+    if (!live) return;
+    lastHash = location.hash;
+    render(true);
   };
 
+  // Working on without knowing that nothing is being saved would be the worst surprise of all.
+  TFU.showSaved = (saved) => { document.getElementById('save-failed')?.toggleAttribute('hidden', saved); };
+
   let toastTimer = null;
+  // Pressed with a key, a screen reader or by voice, an Undo waits until it's used or the page changes: 8 s is too short to get there.
+  let pressed = false;
+  document.addEventListener('click', (e) => { if (e.isTrusted) pressed = e.detail === 0; }, true);
   // TFU.toast('Plan removed', { action: { label: 'Undo', onClick() {...} } }): an optional single action,
   // which keeps the toast up for 8 s (an undo window instead of a confirm dialog).
   TFU.toast = (msg, { action } = {}) => {
     const el = document.getElementById('toast');
+    const from = document.activeElement.id;
     let actionButton;
     const lifetime = action ? 8000 : 3200;
+    toastWaits = Boolean(action) && pressed;
     function hide() {
       el.classList.remove('show', 'has-action');
       actionButton?.remove();
     }
     function startTimer() {
       clearTimeout(toastTimer);
-      toastTimer = setTimeout(hide, lifetime);
+      toastTimer = setTimeout(() => { if (toastWaits) startTimer(); else hide(); }, lifetime);
     }
     el.replaceChildren(TFU.h('span', null, msg));
     el.classList.toggle('has-action', !!action);
@@ -103,7 +169,12 @@ window.TFU = window.TFU || {};
         class: 'toast-action', type: 'button',
         onFocus() { clearTimeout(toastTimer); },
         onBlur() { if (el.classList.contains('show')) startTimer(); },
-        onClick() { clearTimeout(toastTimer); hide(); action.onClick(); },
+        onClick() {
+          clearTimeout(toastTimer);
+          hide();
+          action.onClick();
+          if (document.activeElement === document.body) focusAgain(from);
+        },
       }, action.label);
       el.append(actionButton);
     }
@@ -122,7 +193,8 @@ window.TFU = window.TFU || {};
       if (k === addDays(today, -1)) return 'Yesterday';
       return parseKey(k).toLocaleDateString([], {
         weekday: 'short', day: 'numeric', month: 'short',
-        year: k.slice(0, 4) === today.slice(0, 4) ? undefined : 'numeric',
+        // A January date seen in December is clear without its year.
+        year: Math.abs(parseKey(k) - parseKey(today)) < 180 * 864e5 ? undefined : 'numeric',
       });
     },
     minutes(m) {
@@ -140,10 +212,9 @@ window.TFU = window.TFU || {};
   };
   TFU.fmt = fmt;
 
-  const zoneFormat = new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' });
   // The zone is opt-in: the scene's two times carry it; list rows stay quiet.
   TFU.clockTime = (date, { day, zone: showZone = false } = {}) => {
-    const zone = showZone && zoneFormat.formatToParts(date).find((part) => part.type === 'timeZoneName')?.value;
+    const zone = showZone && new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' }).formatToParts(date).find((part) => part.type === 'timeZoneName')?.value;
     return TFU.h('time', { class: 'clock-time', datetime: date.toISOString() },
       day ? [TFU.h('span', { class: 'clock-day' }, day), ' '] : null,
       TFU.h('span', { class: 'clock-value' }, fmt.time(date)),
