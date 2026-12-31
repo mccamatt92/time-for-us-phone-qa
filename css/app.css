@@ -650,3 +650,15 @@ input[type="time"], input[type="date"], input[type="number"] { font-family: var(
   .dusk-timeline { border-bottom: var(--rule-hair) solid CanvasText; }
   .brand-mark::before, .brand-mark::after, .dusk-timeline::before, .dusk-wrap-window { forced-color-adjust: none; background: CanvasText; }
 }
+
+.today-main .dusk-heading { display: flex; align-items: center; justify-content: space-between; width: 100%; gap: var(--space-xs); margin-block: -10px; }
+.dusk-edit { display: inline-flex; align-items: center; min-height: 44px; color: var(--color-ink-2); font-size: var(--text-sm); text-decoration-color: var(--color-accent); text-underline-offset: .25em; }
+@media (max-width: 40rem) {
+  .today-main .dusk { isolation: isolate; }
+  .today-main .dusk-copy, .today-main .dusk-window { grid-area: 1 / 1; }
+  .today-main .dusk-copy { min-height: 224px; justify-content: center; }
+  .today-main .dusk-window { z-index: -1; }
+  .today-main .dusk-window::after { content: ''; position: absolute; inset: 0; background: linear-gradient(100deg, #090807ed, #090807a8), linear-gradient(transparent 50%, #09080799); }
+  .today-main .dusk-label, .today-main .dusk-edit { color: var(--color-ink); }
+  .today-main .dusk-status { color: var(--color-accent); }
+}

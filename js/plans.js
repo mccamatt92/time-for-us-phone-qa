@@ -273,7 +273,7 @@
     return h('select', { name }, options.map(([v, l]) => h('option', { value: String(v), selected: String(v) === String(current) }, l)));
   }
 
-  function renderForm(root, plan, isNew, { repeatOf = null, copying = false, from = null, repeatReturn = '#/garden' } = {}) {
+  function renderForm(root, plan, isNew, { repeatOf = null, copying = false, from = null, repeatReturn = '#/garden', editReturn = '#/plans' } = {}) {
     // Made to repeat, a dated plan keeps its day: Friday's dinner becomes every Friday's.
     const dated = plan.rhythm === 'once' && D.parseKey(plan.date);
     const p = {
@@ -393,7 +393,7 @@
           if (isNew) save(); else TFU.reminders.move(p.id, save);
           TFU.dirty = false;
           TFU.toast(isNew ? 'Plan saved' : 'Changes saved');
-          TFU.navigate(from ? '#/plans?view=upcoming&from=' + (data.date || from) : isNew ? '#/today' : '#/plans');
+          TFU.navigate(from ? '#/plans?view=upcoming&from=' + (data.date || from) : isNew ? '#/today' : editReturn);
         } catch (err) { error.textContent = err.message; }
       },
     },
@@ -419,7 +419,7 @@
       error,
       h('div', { class: 'actions' },
         h('button', { class: 'btn primary', type: 'submit' }, isNew ? 'Save plan' : 'Save changes'),
-        h('a', { class: 'btn quiet', href: from ? '#/plans?view=upcoming&from=' + from : copying ? (copying === 'Removed' ? removedUrl : '#/plans') : repeatOf ? repeatReturn : isNew ? '#/today' : '#/plans' }, 'Cancel')));
+        h('a', { class: 'btn quiet', href: from ? '#/plans?view=upcoming&from=' + from : copying ? (copying === 'Removed' ? removedUrl : '#/plans') : repeatOf ? repeatReturn : isNew ? '#/today' : editReturn }, 'Cancel')));
 
     form.addEventListener('input', () => { TFU.dirty = true; clearProblem(); });
     schedule.parentElement.addEventListener('input', showSchedule);
@@ -475,7 +475,13 @@
           // A truncated edit link can contain an incomplete percent escape.
         }
         const plan = store.getPlan(planId);
-        if (plan) return renderForm(root, store.planForDisplay(plan), false);
+        if (plan) {
+          const selected = route.query.get('plan');
+          const editReturn = route.query.get('source') === 'today'
+            ? (selected ? '#/today?plan=' + encodeURIComponent(selected) : '#/today')
+            : '#/plans';
+          return renderForm(root, store.planForDisplay(plan), false, { editReturn });
+        }
       }
       const requested = route.query.get('view');
       const view = ['upcoming', 'removed'].includes(requested) ? requested : 'manage';

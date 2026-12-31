@@ -32,7 +32,7 @@
     return 'Earlier today. Still worth doing?';
   }
 
-  function duskScene(item, { now = () => new Date(), label } = {}) {
+  function duskScene(item, { now = () => new Date(), label, editUrl }) {
     const [opening, cue, start, end] = anchors(item);
     const pos = (t) => Math.min(1, Math.max(0, (t - opening) / (end - opening)));
     const statusEl = h('p', { class: 'dusk-status' });
@@ -51,7 +51,8 @@
     const mark = (value) => h('span', { class: 'dusk-mark', style: '--mark: ' + pos(value) });
     const el = h('section', { class: 'dusk', 'aria-labelledby': 'dusk-sentence' },
       h('div', { class: 'dusk-copy' },
-        labelEl,
+        editUrl ? h('div', { class: 'dusk-heading' }, labelEl,
+          h('a', { class: 'dusk-edit', href: editUrl }, item.plan.rhythm === 'once' ? 'Edit plan' : 'Edit all dates')) : labelEl,
         TFU.planSentence(item.plan.cue, item.action, { id: 'dusk-sentence', tabindex: -1 }),
         item.plan.rhythm === 'monthly' && item.plan.nextIdea
           ? h('p', { class: 'dusk-idea' }, h('span', { class: 'muted' }, 'Your idea from last time: '), item.plan.nextIdea) : null,
@@ -157,7 +158,7 @@
 
   // This week's experiment from the weekly review (X1). Ticking it on an occasion you then complete
   // earns "Found My Rhythm", whether or not the change helped.
-  function changeToggle(item) {
+  function changeToggle(item, editUrl) {
     const review = store.activeChange();
     if (!review) return null;
     const box = h('input', {
@@ -166,7 +167,7 @@
     });
     return [h('label', { class: 'setting-toggle change-toggle', for: 'tried-change' }, box,
       h('span', null, 'Trying this week’s change: ', h('strong', null, review.change))),
-    TFU.isCueChange(review.change) ? h('a', { class: 'btn link small', href: `#/plans/edit/${encodeURIComponent(item.plan.id)}` }, 'Edit plan') : null];
+    TFU.isCueChange(review.change) ? h('a', { class: 'btn link small', href: editUrl }, 'Edit plan') : null];
   }
 
   function noteField(item, open = false) {
@@ -182,7 +183,7 @@
       }));
   }
 
-  function controls(item) {
+  function controls(item, editUrl) {
     const slot = h('div');
     const start = D.at(item.date, item.time).getTime();
     const cue = store.cueTime(item).getTime();
@@ -242,7 +243,7 @@
           ? h('button', { id: 'today-plan-b', class: 'btn link', type: 'button', onClick() { store.setUsePlanB(item.id, false); } }, 'Back to the original plan')
           : ['Evening changed? ', h('button', { id: 'today-plan-b', class: 'btn link', type: 'button', onClick() { store.setUsePlanB(item.id, true); } }, `Plan B: ${item.plan.planB}`)])
         : null,
-      changeToggle(item),
+      changeToggle(item, editUrl),
       TFU.float.button(),
       noteFirst ? null : note,
       partnerMessage(item));
@@ -683,9 +684,12 @@
       }
 
       if (focus) {
-        const scene = focus.id === requested ? duskScene(focus, { label: 'Selected plan' }) : duskScene(focus);
+        const selected = focus.id === requested;
+        const editUrl = '#/plans/edit/' + encodeURIComponent(focus.plan.id) + '?source=today'
+          + (selected ? '&plan=' + encodeURIComponent(focus.id) : '');
+        const scene = duskScene(focus, { label: selected ? 'Selected plan' : undefined, editUrl });
         tickScene = scene.tick;
-        const actions = controls(focus);
+        const actions = controls(focus, editUrl);
         tickControls = actions.tick;
         main.append(scene.el, actions.el);
         const others = pending.filter((item) => item.id !== focus.id);
