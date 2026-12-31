@@ -268,7 +268,7 @@
       h('div', { class: 'settings-options' }, options));
   }
 
-  function shortcuts(root) {
+  function shortcuts(root, hours) {
     function jump(label, selector) {
       const target = root.querySelector(selector);
       return target && h('button', { type: 'button', 'aria-label': label,
@@ -282,7 +282,7 @@
     }
     return h('nav', { class: 'settings-jumps', 'aria-label': 'Settings shortcuts' },
       jump('Calendar', '#calendar-heading'),
-      jump('After Hours', '#settings-hours-heading'),
+      jump(hours?.title, '#settings-hours-heading'),
       jump('Import plans', '#sheet-import-summary'),
       jump('Backups', '#settings-data-heading'));
   }
@@ -344,7 +344,7 @@
         ...(hours ? [section('settings-hours-heading', hours.title, hours.about, hours.option)] : []),
         section('settings-data-heading', 'Your data', 'Back up, transfer, or clear the data on this device.', ...dataControls()),
         ...(window.tfuDesktop ? [h('p', { class: 'small muted' }, `Ctrl+N starts a new plan, and Ctrl+1 to Ctrl+4 switch screens. For larger or smaller text, hold Ctrl and press + or -. Version ${window.tfuDesktop.version}`)] : []));
-      root.querySelector('.page-head').after(shortcuts(root));
+      root.querySelector('.page-head').after(shortcuts(root, hours));
       if (selection) calendar.querySelector('h3').focus();
       return () => { unsubscribe(); hours?.dispose(); };
     },

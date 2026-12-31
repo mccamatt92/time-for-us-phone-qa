@@ -1,7 +1,7 @@
 // Network-first app shell. Plans and private entries are stored in the browser, outside this cache.
 const SCOPE = self.registration.scope;
 const CACHE_PREFIX = `tfu-shell:${new URL(SCOPE).pathname}:`;
-const CACHE = `${CACHE_PREFIX}v87`;
+const CACHE = `${CACHE_PREFIX}v88`;
 const SHELL = new Set([
   './', './index.html', './manifest.webmanifest',
   './css/app.css', './css/garden.css', './css/tokens.css', './css/base.css',

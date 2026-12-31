@@ -161,7 +161,7 @@ strong { font-weight: 700; }
 .btn.link:hover { background: none; text-decoration-thickness: 2px; }
 
 label { display: block; margin: var(--space-md) 0 var(--space-2xs); font-weight: 500; }
-input[type="text"], input[type="date"], input[type="time"], input[type="number"], select, textarea {
+input[type="text"], input[type="search"], input[type="date"], input[type="time"], input[type="number"], select, textarea {
   width: 100%; min-height: var(--control-h); padding: var(--space-xs) var(--space-sm);
   border: var(--rule-hair) solid var(--color-muted); border-radius: 0; background: var(--color-paper-2); color: var(--color-ink); font: inherit;
 }
@@ -661,4 +661,23 @@ input[type="time"], input[type="date"], input[type="number"] { font-family: var(
   .today-main .dusk-window::after { content: ''; position: absolute; inset: 0; background: linear-gradient(100deg, #090807ed, #090807a8), linear-gradient(transparent 50%, #09080799); }
   .today-main .dusk-label, .today-main .dusk-edit { color: var(--color-ink); }
   .today-main .dusk-status { color: var(--color-accent); }
+}
+
+.plan-search { display: flex; align-items: center; gap: var(--space-sm); margin-bottom: var(--space-lg); }
+.plan-search input { min-width: 0; max-width: 32rem; margin: 0; }
+.plan-search output { color: var(--color-muted); font: var(--text-sm) var(--font-outlier); white-space: nowrap; }
+.plan-row .plan-sentence { text-wrap: pretty; }
+.plan-row .plan-when time { font: 500 var(--text-lg) var(--font-outlier); color: var(--color-accent); }
+.plan-row .plan-sentence .cue-part { display: block; font-size: var(--text-sm); margin-bottom: var(--space-2xs); }
+.plan-row .plan-sentence .cue-part .blank { text-decoration: none; }
+@media (min-width: 60rem) {
+  .plan-row > div + div { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; column-gap: var(--space-md); }
+  .plan-row > div + div > * { grid-column: 1; }
+  .plan-row .actions { grid-column: 2; grid-row: 1; margin: 0; max-width: 20rem; justify-content: flex-end; }
+}
+@media (max-width: 40rem) {
+  .plan-row .plan-when { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs); }
+  .plan-row .plan-when time { order: -1; }
+  .plan-row .actions { margin-top: 0; }
+  .plan-row { padding-block: var(--space-md); }
 }

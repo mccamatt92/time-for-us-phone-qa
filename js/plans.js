@@ -257,11 +257,44 @@
             },
           }, 'Remove'))));
     const current = all.filter((p) => !isPast(p));
-    root.append(current.length ? h('div', { class: 'card plan-list' }, current.map(row))
-      : h('p', { class: 'muted' }, 'No current plans. ', h('a', { href: '#/plans/new' }, 'Create a plan')));
-    if (past.length) root.append(h('details', { class: 'past-plans', open: pastOpen, onToggle(event) { pastOpen = event.currentTarget.open; } },
-      h('summary', null, `Past plans (${past.length})`),
-      h('div', { class: 'card plan-list' }, past.map(row))));
+    const input = h('input', { type: 'search', id: 'plan-search', 'aria-label': 'Search plans',
+      placeholder: 'Search plans', autocomplete: 'off', 'data-keep-draft': true });
+    const count = h('output', { for: input.id });
+    const currentList = current.length ? h('div', { class: 'card plan-list' }, current.map(row))
+      : h('p', { class: 'muted' }, 'No current plans. ', h('a', { href: '#/plans/new' }, 'Create a plan'));
+    root.append(h('div', { class: 'plan-search', role: 'search' }, input, count), currentList);
+
+    // Capture the user's choice before the native toggle. Search opens matches temporarily.
+    const summary = h('summary', { onClick() {
+      if (!input.value.trim()) pastOpen = !history.open;
+    } });
+    const history = h('details', { class: 'past-plans' }, summary,
+      h('div', { class: 'card plan-list' }, past.map(row)));
+    if (past.length) root.append(history);
+
+    // Search only the plan fields, never private check-ins or the text of action buttons.
+    const rows = root.querySelectorAll('.plan-row');
+    const index = current.concat(past).map(p =>
+      [p.action, p.cue, p.planB, p.nextIdea, describeRhythm(p)].join(' ').toLocaleLowerCase());
+    function filterPlans() {
+      const term = input.value.trim().toLocaleLowerCase();
+      let matches = 0, pastMatches = 0;
+      rows.forEach((element, i) => {
+        element.hidden = !index[i].includes(term);
+        if (!element.hidden) {
+          matches++;
+          if (i >= current.length) pastMatches++;
+        }
+      });
+      currentList.hidden = term !== '' && matches === pastMatches;
+      history.hidden = pastMatches === 0;
+      history.open = term ? pastMatches > 0 : pastOpen;
+      summary.textContent = 'Past plans (' + pastMatches + ')';
+      count.textContent = !matches ? 'No matches' : term ? matches + ' of ' + all.length
+        : all.length === 1 ? '1 plan' : all.length + ' plans';
+    }
+    input.addEventListener('input', filterPlans);
+    filterPlans();
   }
 
   // ---------- form ----------
