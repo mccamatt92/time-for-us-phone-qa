@@ -152,7 +152,7 @@
       } catch (error) { status.textContent = error.message; }
     }
     return h('details', { class: 'settings-disclosure' },
-      h('summary', null, 'Import from Google Sheets'),
+      h('summary', { id: 'sheet-import-summary' }, 'Import from Google Sheets'),
       h('div', { class: 'settings-backup sheet-import' },
         h('p', null, 'Add up to 100 one-off plans on this device. Your sheet stays private.'),
         h('button', { type: 'button', class: 'btn', onClick() {

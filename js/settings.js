@@ -192,7 +192,7 @@
     const status = h('p', { class: 'small muted', role: 'status' });
     const item = selection ? chosenCalendarItem(selection, new Date()) : null;
     return h('div', { class: 'settings-option' },
-      h('h3', { id: 'calendar-heading', tabindex: selection ? -1 : null }, 'Calendar reminder'),
+      h('h3', { id: 'calendar-heading', tabindex: -1 }, 'Calendar reminder'),
       item ? h('div', { class: 'settings-calendar-plan' },
         h('p', null, item.action),
         TFU.clockTime(dates.at(item.date, item.time), { day: fmt.day(item.date) })) : null,
@@ -263,9 +263,28 @@
   function section(id, title, description, ...options) {
     return h('section', { class: 'settings-section', 'aria-labelledby': id },
       h('div', { class: 'settings-heading' },
-        h('h2', { id, tabindex: id === 'settings-data-heading' ? -1 : null }, title),
+        h('h2', { id, tabindex: -1 }, title),
         h('p', { class: 'muted' }, description)),
       h('div', { class: 'settings-options' }, options));
+  }
+
+  function shortcuts(root) {
+    function jump(label, selector) {
+      const target = root.querySelector(selector);
+      return target && h('button', { type: 'button', 'aria-label': label,
+        onClick() {
+          const disclosure = target.closest('details');
+          if (disclosure) disclosure.open = true;
+          target.focus({ preventScroll: true });
+          target.scrollIntoView({ block: 'start' });
+        },
+      }, label);
+    }
+    return h('nav', { class: 'settings-jumps', 'aria-label': 'Settings shortcuts' },
+      jump('Calendar', '#calendar-heading'),
+      jump('After Hours', '#settings-hours-heading'),
+      jump('Import plans', '#sheet-import-summary'),
+      jump('Backups', '#settings-data-heading'));
   }
 
   function dataControls() {
@@ -325,6 +344,7 @@
         ...(hours ? [section('settings-hours-heading', hours.title, hours.about, hours.option)] : []),
         section('settings-data-heading', 'Your data', 'Back up, transfer, or clear the data on this device.', ...dataControls()),
         ...(window.tfuDesktop ? [h('p', { class: 'small muted' }, `Ctrl+N starts a new plan, and Ctrl+1 to Ctrl+4 switch screens. For larger or smaller text, hold Ctrl and press + or -. Version ${window.tfuDesktop.version}`)] : []));
+      root.querySelector('.page-head').after(shortcuts(root));
       if (selection) calendar.querySelector('h3').focus();
       return () => { unsubscribe(); hours?.dispose(); };
     },
